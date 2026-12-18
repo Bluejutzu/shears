@@ -1,5 +1,6 @@
 import {
   AudioLines,
+  Crop as CropIcon,
   Film,
   FolderOpen,
   GripVertical,
@@ -49,6 +50,9 @@ type Ctx = {
   addTrack: () => void;
   addImage: () => void;
   addTemplate: (id: string) => void;
+  /** what's being cropped in the preview: an overlay's id, "video", or nothing */
+  cropping: string | null;
+  setCropping: (target: string | null) => void;
   showInfo: () => void;
   showMetadata: () => void;
 };
@@ -349,7 +353,22 @@ function cropRows(
   ];
 }
 
-function overlayCard(o: Overlay, n: number, e: Edit) {
+/** Switches the preview to dragging the crop around, and back. */
+const cropButton = (ctx: Ctx, target: string) => {
+  const on = ctx.cropping === target;
+  return h(
+    "button",
+    {
+      class: `btn btn-${on ? "primary" : "secondary"} btn-sm btn-block`,
+      "data-key": "C",
+      onclick: () => ctx.setCropping(on ? null : target),
+    },
+    icon(CropIcon, 14),
+    on ? "Done cropping" : "Crop in preview"
+  );
+};
+
+function overlayCard(o: Overlay, n: number, e: Edit, ctx: Ctx) {
   const set = (patch: Partial<Overlay>) => e.updateOverlay(o.id, patch);
   const kind = kindOf(o);
   const secs = (tip: string, value: number, apply: (v: number) => void) =>
@@ -543,6 +562,7 @@ function overlayCard(o: Overlay, n: number, e: Edit) {
           c => set({ crop: c })
         )
       : []),
+    kind === "image" && cropButton(ctx, o.id),
     h(
       "div",
       { class: "gain-row" },
@@ -712,7 +732,8 @@ export function renderProps(el: HTMLElement, ctx: Ctx) {
         look.crop,
         c => (look.crop = c),
         crop => e.setLook({ crop })
-      )
+      ),
+      cropButton(ctx, "video")
     ),
     h(
       "section",
@@ -829,7 +850,7 @@ export function renderProps(el: HTMLElement, ctx: Ctx) {
     h(
       "div",
       { class: "track-list" },
-      ...selImages.map(o => overlayCard(o, e.overlays.indexOf(o) + 2, e))
+      ...selImages.map(o => overlayCard(o, e.overlays.indexOf(o) + 2, e, ctx))
     ),
     h(
       "div",

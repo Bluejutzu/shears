@@ -1,7 +1,7 @@
 import "@fontsource-variable/google-sans-flex";
 import { fileUrl } from "../shared/api";
 import { h } from "../shared/ui";
-import { isCropped, type Edit, type Overlay } from "./edit";
+import { type Crop, isCropped, noCrop, type Edit, type Overlay } from "./edit";
 
 export const IMAGE_EXTS = ["png", "jpg", "jpeg", "webp", "gif", "bmp"];
 
@@ -51,6 +51,99 @@ export const kindName = (o: Overlay) => kindNames[kindOf(o)];
 // text boxes get a little room around the letters, a bit more when there's a box behind them
 const textPad = (o: Overlay) => (o.bg ? [0.35, 0.15] : [0.1, 0.05]);
 
+// the smallest share of the picture a crop can keep, same as the sliders
+const MIN_KEEP = 0.1;
+const HANDLES = ["nw", "n", "ne", "e", "se", "s", "sw", "w"] as const;
+
+/**
+ * The crop rectangle with handles, laid over the whole picture. `toLocal` turns a pointer
+ * move in pixels into a move across the picture (fractions of its width and height).
+ */
+export function cropBox(opts: {
+  get: () => Crop;
+  toLocal: (dx: number, dy: number) => [number, number];
+  start: () => void;
+  change: (c: Crop) => void;
+}) {
+  const hole = h("div", { class: "crop-hole" });
+  const box = h(
+    "div",
+    { class: "crop-box", "data-h": "move" },
+    h("div", { class: "crop-thirds" }),
+    ...HANDLES.map(d => h("div", { class: `crop-h crop-${d}`, "data-h": d }))
+  );
+  const el = h(
+    "div",
+    { class: "crop-area" },
+    h("div", { class: "crop-dim" }, hole),
+    box
+  );
+  const set = (c: Crop) => {
+    for (const x of [hole, box])
+      Object.assign(x.style, {
+        left: `${c.l * 100}%`,
+        top: `${c.t * 100}%`,
+        right: `${c.r * 100}%`,
+        bottom: `${c.b * 100}%`,
+      });
+  };
+  box.addEventListener("pointerdown", ev => {
+    const which = (ev.target as HTMLElement).closest<HTMLElement>("[data-h]")
+      ?.dataset.h;
+    if (ev.button !== 0 || !which) return;
+    ev.stopPropagation();
+    ev.preventDefault();
+    const from = { ...opts.get() };
+    const sx = ev.clientX;
+    const sy = ev.clientY;
+    let moved = false;
+    box.setPointerCapture(ev.pointerId);
+    box.classList.add("dragging");
+    const move = (m: PointerEvent) => {
+      if (!moved && Math.hypot(m.clientX - sx, m.clientY - sy) < 2) return;
+      if (!moved) {
+        moved = true;
+        opts.start();
+      }
+      const [fx, fy] = opts.toLocal(m.clientX - sx, m.clientY - sy);
+      const c = { ...from };
+      if (which === "move") {
+        const x = clamp(fx, -from.l, from.r);
+        const y = clamp(fy, -from.t, from.b);
+        c.l = from.l + x;
+        c.r = from.r - x;
+        c.t = from.t + y;
+        c.b = from.b - y;
+      } else {
+        if (which.includes("w"))
+          c.l = clamp(from.l + fx, 0, 1 - from.r - MIN_KEEP);
+        if (which.includes("e"))
+          c.r = clamp(from.r - fx, 0, 1 - from.l - MIN_KEEP);
+        if (which.includes("n"))
+          c.t = clamp(from.t + fy, 0, 1 - from.b - MIN_KEEP);
+        if (which.includes("s"))
+          c.b = clamp(from.b - fy, 0, 1 - from.t - MIN_KEEP);
+      }
+      opts.change({
+        l: round(c.l, 3),
+        t: round(c.t, 3),
+        r: round(c.r, 3),
+        b: round(c.b, 3),
+      });
+    };
+    const up = () => {
+      box.classList.remove("dragging");
+      box.removeEventListener("pointermove", move);
+      box.removeEventListener("pointerup", up);
+      box.removeEventListener("pointercancel", up);
+    };
+    box.addEventListener("pointermove", move);
+    box.addEventListener("pointerup", up);
+    box.addEventListener("pointercancel", up);
+  });
+  return { el, set };
+}
+
 /**
  * The overlays drawn over the preview. The layer sits exactly on the output frame, so
  * positions are fractions of the frame like in the export. Drag one to move it (it snaps
@@ -61,10 +154,14 @@ export class OverlayLayer {
   private items = new Map<string, HTMLElement>();
   private hgt = 0;
   private time = 0;
+  private crop: ReturnType<typeof cropBox> | null = null;
+  /** what's being cropped in the preview: an overlay's id, "video", or nothing */
+  cropping: string | null = null;
 
   constructor(
     private edit: Edit,
-    private select: (id: string) => void
+    private select: (id: string) => void,
+    private startCrop: (id: string) => void
   ) {}
 
   /** Line the layer up with the shown frame, in pixels inside the stage. */
@@ -86,6 +183,10 @@ export class OverlayLayer {
   update(time: number) {
     this.time = time;
     const e = this.edit;
+    const cropped = this.cropping ? e.overlay(this.cropping) : undefined;
+    if (this.cropping !== "video" && (!cropped || kindOf(cropped) !== "image"))
+      this.cropping = null;
+    this.el.classList.toggle("cropping", !!cropped && !!this.cropping);
     for (const [id, el] of this.items)
       if (!e.overlay(id)) {
         el.remove();
@@ -136,8 +237,73 @@ export class OverlayLayer {
         transform: `translate(-50%, -50%)${o.rotate ? ` rotate(${o.rotate}deg)` : ""}`,
       });
       el.classList.toggle("selected", e.isSelected(o.id));
+      const cropping = this.cropping === o.id;
+      el.classList.toggle("cropping", cropping);
+      if (cropping) this.showCrop(body, o);
     });
+    if (!this.cropping || this.cropping === "video") this.crop?.el.remove();
     this.tick(time);
+  }
+
+  /** The crop box over the whole picture, which shows past the kept part while cropping. */
+  private showCrop(body: HTMLElement, o: Overlay) {
+    const crop = (this.crop ??= cropBox({
+      get: () => this.cropped()?.crop ?? noCrop(),
+      toLocal: (dx, dy) => {
+        const o = this.cropped();
+        const area = this.crop!.el;
+        // undo the overlay's turn and flip, so the handles follow the picture
+        const a = ((o?.rotate ?? 0) * Math.PI) / 180;
+        let x = dx * Math.cos(a) + dy * Math.sin(a);
+        const y = -dx * Math.sin(a) + dy * Math.cos(a);
+        if (o?.flip) x = -x;
+        return [x / area.offsetWidth, y / area.offsetHeight];
+      },
+      start: () => this.edit.checkpoint(),
+      change: c => {
+        const o = this.cropped();
+        if (o) this.recrop(o, c);
+      },
+    }));
+    if (crop.el.parentElement !== body) body.append(crop.el);
+    const c = o.crop ?? noCrop();
+    const cw = 1 - c.l - c.r;
+    const ch = 1 - c.t - c.b;
+    Object.assign(crop.el.style, {
+      width: `${100 / cw}%`,
+      height: `${100 / ch}%`,
+      left: `${(-c.l / cw) * 100}%`,
+      top: `${(-c.t / ch) * 100}%`,
+    });
+    crop.set(c);
+  }
+
+  private cropped() {
+    return this.cropping ? this.edit.overlay(this.cropping) : undefined;
+  }
+
+  /** Change an overlay's crop without the picture moving: only the kept part changes. */
+  private recrop(o: Overlay, c: Crop) {
+    const box = this.el.getBoundingClientRect();
+    const was = o.crop ?? noCrop();
+    // the whole picture's size in pixels stays the same
+    const full = (o.scale * box.width) / (1 - was.l - was.r);
+    const img = getImage(o.path);
+    const fullH = img.naturalWidth
+      ? (full * img.naturalHeight) / img.naturalWidth
+      : full;
+    // how far the middle of the kept part moves, before the overlay's flip and turn
+    let mx = (full * (c.l - c.r - (was.l - was.r))) / 2;
+    const my = (fullH * (c.t - c.b - (was.t - was.b))) / 2;
+    if (o.flip) mx = -mx;
+    const a = ((o.rotate ?? 0) * Math.PI) / 180;
+    const dx = mx * Math.cos(a) - my * Math.sin(a);
+    const dy = mx * Math.sin(a) + my * Math.cos(a);
+    o.crop = isCropped(c) ? c : undefined;
+    o.scale = round((full * (1 - c.l - c.r)) / box.width, 4);
+    o.x = round(o.x + dx / box.width, 4);
+    o.y = round(o.y + dy / box.height, 4);
+    this.edit.onChange();
   }
 
   /** The picture, with only the cropped part showing. */
@@ -247,6 +413,10 @@ export class OverlayLayer {
       el.addEventListener("pointermove", move);
       el.addEventListener("pointerup", up);
       el.addEventListener("pointercancel", up);
+    });
+    el.addEventListener("dblclick", () => {
+      const o = this.edit.overlay(id);
+      if (o && kindOf(o) === "image") this.startCrop(id);
     });
     return el;
   }

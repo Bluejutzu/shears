@@ -85,6 +85,7 @@ import {
   addTemplate,
   canvasSize,
   scheduleProps,
+  setCropping,
 } from "./editor";
 import { keyLabel } from "./keys";
 import { getImage, kindName, kindOf, TEMPLATES } from "./overlays";
@@ -367,6 +368,12 @@ export function clipMenu(t: number): MenuItem {
         })),
       },
       {
+        label: "Crop in preview",
+        icon: Crop,
+        hint: hint("c"),
+        run: () => setCropping(session!, "video"),
+      },
+      {
         label: "Reset crop",
         icon: Crop,
         disabled: !isCropped(e.look.crop),
@@ -590,6 +597,12 @@ export function imageItems(
             checked: (o.rotate ?? 0) === r,
             run: () => set({ rotate: r }),
           })),
+        },
+        kind === "image" && {
+          label: "Crop in preview",
+          icon: Crop,
+          hint: hint("c"),
+          run: () => setCropping(s, o.id),
         },
         kind === "image" && {
           label: "Reset crop",

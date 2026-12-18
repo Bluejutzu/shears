@@ -803,6 +803,150 @@ kbd {
   height: 1px;
 }
 
+/* cropping in the preview: the whole picture shows, with the cut-off parts dimmed */
+.crop-area {
+  position: absolute;
+  z-index: 5;
+}
+
+.stage > .crop-area,
+.stage.cropping .ov-layer {
+  display: none;
+}
+
+.stage.cropping > .crop-area {
+  display: block;
+}
+
+.ov-layer.cropping .ov-item:not(.cropping) {
+  visibility: hidden;
+}
+
+.ov-item.cropping {
+  outline: none;
+}
+
+.ov-item.cropping .ov-image {
+  overflow: visible;
+}
+
+.ov-item.cropping .ov-handle {
+  display: none;
+}
+
+.crop-dim {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.crop-hole {
+  position: absolute;
+  box-shadow: 0 0 0 9999px rgba(0, 0, 0, 0.6);
+}
+
+.crop-box {
+  position: absolute;
+  border: 1px solid rgba(255, 255, 255, 0.9);
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.35);
+  cursor: move;
+  touch-action: none;
+}
+
+/* thirds, only while dragging */
+.crop-thirds {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity 0.15s;
+  background:
+    linear-gradient(rgba(255, 255, 255, 0.4), rgba(255, 255, 255, 0.4)) 33.33%
+      0 / 1px 100% no-repeat,
+    linear-gradient(rgba(255, 255, 255, 0.4), rgba(255, 255, 255, 0.4)) 66.67%
+      0 / 1px 100% no-repeat,
+    linear-gradient(rgba(255, 255, 255, 0.4), rgba(255, 255, 255, 0.4)) 0
+      33.33% / 100% 1px no-repeat,
+    linear-gradient(rgba(255, 255, 255, 0.4), rgba(255, 255, 255, 0.4)) 0
+      66.67% / 100% 1px no-repeat;
+}
+
+.crop-box.dragging .crop-thirds {
+  opacity: 1;
+}
+
+.crop-h {
+  position: absolute;
+  width: 12px;
+  height: 12px;
+  background: #fff;
+  border-radius: 2px;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.4);
+}
+
+/* a bigger area to grab than the handle itself */
+.crop-h::before {
+  content: "";
+  position: absolute;
+  inset: -6px;
+}
+
+.crop-nw {
+  left: -6px;
+  top: -6px;
+  cursor: nwse-resize;
+}
+
+.crop-ne {
+  right: -6px;
+  top: -6px;
+  cursor: nesw-resize;
+}
+
+.crop-se {
+  right: -6px;
+  bottom: -6px;
+  cursor: nwse-resize;
+}
+
+.crop-sw {
+  left: -6px;
+  bottom: -6px;
+  cursor: nesw-resize;
+}
+
+.crop-n,
+.crop-s {
+  left: calc(50% - 11px);
+  width: 22px;
+  height: 6px;
+  cursor: ns-resize;
+}
+
+.crop-n {
+  top: -3px;
+}
+
+.crop-s {
+  bottom: -3px;
+}
+
+.crop-e,
+.crop-w {
+  top: calc(50% - 11px);
+  width: 6px;
+  height: 22px;
+  cursor: ew-resize;
+}
+
+.crop-w {
+  left: -3px;
+}
+
+.crop-e {
+  right: -3px;
+}
 .stage-msg {
   position: absolute;
   inset: 0;

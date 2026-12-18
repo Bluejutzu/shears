@@ -4,7 +4,7 @@ import { type IconNode } from "lucide";
 import { type Probe, type Tools } from "../shared/api";
 import { type Theme } from "../shared/themes";
 import { AudioEngine } from "./audio";
-import { Edit } from "./edit";
+import { type Crop, Edit } from "./edit";
 import { OverlayLayer } from "./overlays";
 import { Timeline } from "./timeline";
 
@@ -71,6 +71,8 @@ export type Session = {
   alive: boolean;
   previewStage: number;
   thumbsStarted: boolean;
+  /** the crop box over the video, shown while cropping it in the preview */
+  videoCrop: { el: HTMLElement; set: (c: Crop) => void };
   els: {
     stage: HTMLElement;
     /** the output frame, its cropped video box, and the whole picture inside that */

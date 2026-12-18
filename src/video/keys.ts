@@ -25,7 +25,7 @@ import {
   trimBefore,
 } from "./actions";
 import { openSettingsAt, showSettings } from "./chrome";
-import { addAudioTrack, addImage } from "./editor";
+import { addAudioTrack, addImage, setCropping, toggleCrop } from "./editor";
 import { closeSession, openDialog } from "./home";
 import {
   showInfo,
@@ -191,7 +191,15 @@ export const actions: Action[] = [
     group: "Editing",
     label: "Deselect",
     keys: ["escape"],
-    run: deselect,
+    run: () =>
+      session?.layer.cropping ? setCropping(session, null) : deselect(),
+    editor: true,
+  },
+  {
+    group: "Editing",
+    label: "Crop in the preview",
+    keys: ["c"],
+    run: toggleCrop,
     editor: true,
   },
   {

@@ -58,14 +58,23 @@ import {
 } from "./actions";
 import { AudioEngine } from "./audio";
 import { iconBtn, renderSidebar, setTitle, toolBtn } from "./chrome";
-import { defaultLook, type Doc, Edit, frameLayout, type Track } from "./edit";
+import {
+  defaultLook,
+  type Doc,
+  Edit,
+  frameLayout,
+  noCrop,
+  type Track,
+} from "./edit";
 import { closeSession, restorable, scheduleEditSave } from "./home";
 import { rememberImages } from "./media";
 import { stageMenu, timelineMenu } from "./menus";
 import {
+  cropBox,
   getImage,
   IMAGE_EXTS,
   imageSize,
+  kindOf,
   newOverlay,
   newTemplate,
   OverlayLayer,
@@ -297,8 +306,13 @@ export function applyLook(s: Session) {
   const sh = st.clientHeight;
   if (!sw || !sh) return;
   const [fw, fh] = frameSize(s);
-  const L = frameLayout(fw, fh, look);
-  const k = Math.min(sw / L.w, sh / L.h);
+  // while cropping the video, show all of it so the crop box can go anywhere
+  const cropping = s.layer.cropping === "video";
+  const shown = cropping ? { ...look, crop: noCrop(), aspect: null } : look;
+  const L = frameLayout(fw, fh, shown);
+  // leave room around it for the crop handles
+  const m = cropping ? 16 : 0;
+  const k = Math.min((sw - m * 2) / L.w, (sh - m * 2) / L.h);
   const left = (sw - L.w * k) / 2;
   const top = (sh - L.h * k) / 2;
   px(s.els.frame, left, top, L.w * k, L.h * k);
@@ -307,7 +321,7 @@ export function applyLook(s: Session) {
   // the whole picture, shifted so the part that's kept lines up with the box
   const FW = fw * L.k * k;
   const FH = fh * L.k * k;
-  px(s.els.vrot, -look.crop.l * FW, -look.crop.t * FH, FW, FH);
+  px(s.els.vrot, -shown.crop.l * FW, -shown.crop.t * FH, FW, FH);
   const sideways = look.rotate === 90 || look.rotate === 270;
   const [vw, vh] = sideways ? [FH, FW] : [FW, FH];
   px(s.video, (FW - vw) / 2, (FH - vh) / 2, vw, vh);
@@ -320,7 +334,49 @@ export function applyLook(s: Session) {
     Math.abs(L.w - L.vw) > 1 || Math.abs(L.h - L.vh) > 1
   );
   s.layer.place(left, top, L.w * k, L.h * k);
+  st.classList.toggle("cropping", cropping);
+  if (cropping) {
+    px(s.videoCrop.el, left, top, L.w * k, L.h * k);
+    s.videoCrop.set(look.crop);
+  }
 }
+
+/** Drag the crop around in the preview: an overlay's id, "video", or null to stop. */
+export function setCropping(s: Session, target: string | null) {
+  s.layer.cropping = target;
+  const o = target && target !== "video" ? s.edit.overlay(target) : undefined;
+  if (o) {
+    s.edit.selected = [o.id];
+    // it has to be on screen to crop it
+    const t = s.video.currentTime;
+    if (t < o.start || t >= o.start + o.duration) seek(o.start);
+  }
+  s.edit.onChange();
+}
+
+/** C: crop the selected image, or the video when no image is selected. Again to stop. */
+export function toggleCrop() {
+  const s = session;
+  if (!s) return;
+  if (s.layer.cropping) return setCropping(s, null);
+  const o = s.edit.selected
+    .map(id => s.edit.overlay(id))
+    .find(o => o && kindOf(o) === "image");
+  setCropping(s, o?.id ?? "video");
+}
+
+// clicking away from what's being cropped finishes cropping
+window.addEventListener(
+  "pointerdown",
+  e => {
+    const s = session;
+    if (!s?.layer.cropping) return;
+    const t = e.target as HTMLElement;
+    if (t.closest(".crop-area, .ov-item.cropping, .props, .menu-layer")) return;
+    setCropping(s, null);
+  },
+  true
+);
 
 // properties panel: re-render on change, but not while someone is dragging or typing in it
 export let propsFrame = 0;
@@ -361,6 +417,8 @@ export function scheduleProps(s: Session) {
       addTrack: () => addAudioTrack(),
       addImage: () => addImage(),
       addTemplate: id => addTemplate(id),
+      cropping: s.layer.cropping,
+      setCropping: t => setCropping(s, t),
       showInfo,
       showMetadata,
     });
@@ -414,9 +472,25 @@ export function buildEditor(path: string, probe: Probe, saved: Doc | null) {
     });
   edit.selectLane("video", true);
 
-  const layer = new OverlayLayer(edit, id => {
-    edit.selected = [id];
-    edit.onChange();
+  const layer = new OverlayLayer(
+    edit,
+    id => {
+      edit.selected = [id];
+      edit.onChange();
+    },
+    id => session?.edit === edit && setCropping(session, id)
+  );
+  const videoCrop = cropBox({
+    get: () => edit.look.crop,
+    toLocal: (dx, dy) => [
+      dx / videoCrop.el.offsetWidth,
+      dy / videoCrop.el.offsetHeight,
+    ],
+    start: () => edit.checkpoint(),
+    change: c => {
+      edit.look.crop = c;
+      edit.onChange();
+    },
   });
   const video = h("video", {
     class: "video",
@@ -505,6 +579,7 @@ export function buildEditor(path: string, probe: Probe, saved: Doc | null) {
       },
     },
     frameEl,
+    videoCrop.el,
     layer.el,
     badge,
     stageMsg
@@ -779,6 +854,7 @@ export function buildEditor(path: string, probe: Probe, saved: Doc | null) {
     alive: true,
     previewStage: 0,
     thumbsStarted: false,
+    videoCrop,
     els: {
       stage,
       frame: frameEl,
