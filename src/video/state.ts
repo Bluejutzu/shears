@@ -73,6 +73,10 @@ export type Session = {
   thumbsStarted: boolean;
   els: {
     stage: HTMLElement;
+    /** the output frame, its cropped video box, and the whole picture inside that */
+    frame: HTMLElement;
+    vbox: HTMLElement;
+    vrot: HTMLElement;
     cur: HTMLElement;
     play: HTMLElement;
     speed: HTMLElement;

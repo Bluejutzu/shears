@@ -21,23 +21,121 @@ export type Track = {
   linked: boolean;
 };
 
-/** An image laid over the video for a while. */
+/** How much is cut off each side, as fractions of the picture. */
+export type Crop = { l: number; t: number; r: number; b: number };
+
+export const noCrop = (): Crop => ({ l: 0, t: 0, r: 0, b: 0 });
+export const isCropped = (c?: Crop) => !!c && c.l + c.t + c.r + c.b > 0.0005;
+
+/** An image, shape or bit of text laid over the video for a while. */
 export type Overlay = {
   id: string;
   name: string;
+  /** the image file; empty for shapes and text */
   path: string;
+  /** missing on overlays made before shapes and text existed */
+  kind?: "image" | "shape" | "text";
   /** source timeline seconds, like file tracks */
   start: number;
   duration: number;
-  /** center of the image, as a fraction of the frame */
+  /** center of the overlay, as a fraction of the frame */
   x: number;
   y: number;
-  /** image width as a fraction of the frame width */
+  /** width as a fraction of the frame width (images and shapes) */
   scale: number;
   opacity: number;
+  /** clockwise degrees */
+  rotate?: number;
+  flip?: boolean;
+  crop?: Crop;
+  shape?: "rect" | "ellipse";
+  /** shape fill or text color, like #ffffff */
+  color?: string;
+  /** shape height as a fraction of the frame height */
+  height?: number;
+  text?: string;
+  /** text size as a fraction of the frame height */
+  size?: number;
+  bold?: boolean;
+  /** box behind the text, null for none */
+  bg?: string | null;
 };
 
-export type Look = { rotate: 0 | 90 | 180 | 270; flip: boolean };
+export type Look = {
+  rotate: 0 | 90 | 180 | 270;
+  flip: boolean;
+  crop: Crop;
+  /** output shape as width / height, null keeps the video's own */
+  aspect: number | null;
+  /** show the whole video (with bars) or fill the frame (cutting the edges off) */
+  fit: "fit" | "fill";
+  /** where the video sits in the frame when they don't match, 0..1 on each axis */
+  panX: number;
+  panY: number;
+  /** color of the bars around the video */
+  bg: string;
+};
+
+export const defaultLook = (): Look => ({
+  rotate: 0,
+  flip: false,
+  crop: noCrop(),
+  aspect: null,
+  fit: "fit",
+  panX: 0.5,
+  panY: 0.5,
+  bg: "#000000",
+});
+
+/**
+ * Where the video goes in the output frame, in source pixels (after rotation).
+ * `w`/`h` is the frame; `vx`/`vy`/`vw`/`vh` the cropped video in it, which can run past
+ * the edges when it's filling. `k` is how much the video got scaled to get there.
+ */
+export function frameLayout(srcW: number, srcH: number, look: Look) {
+  const c = look.crop;
+  const cw = Math.max(1, srcW * (1 - c.l - c.r));
+  const ch = Math.max(1, srcH * (1 - c.t - c.b));
+  let w = cw;
+  let h = ch;
+  if (look.aspect) {
+    // keep the short side, so 1080p stays 1080 wide when it turns vertical
+    const short = Math.min(cw, ch);
+    if (look.aspect >= 1) [w, h] = [short * look.aspect, short];
+    else [w, h] = [short, short / look.aspect];
+  }
+  const k =
+    look.fit === "fill" ? Math.max(w / cw, h / ch) : Math.min(w / cw, h / ch);
+  const vw = cw * k;
+  const vh = ch * k;
+  return {
+    w,
+    h,
+    k,
+    vw,
+    vh,
+    vx: (w - vw) * look.panX,
+    vy: (h - vh) * look.panY,
+  };
+}
+
+export const ASPECTS: { label: string; value: number | null; hint?: string }[] =
+  [
+    { label: "Original", value: null },
+    { label: "16:9", value: 16 / 9, hint: "Widescreen" },
+    { label: "9:16", value: 9 / 16, hint: "Shorts, Reels, TikTok" },
+    { label: "1:1", value: 1, hint: "Square" },
+    { label: "4:5", value: 4 / 5, hint: "Instagram portrait" },
+    { label: "4:3", value: 4 / 3, hint: "Classic TV" },
+    { label: "21:9", value: 21 / 9, hint: "Cinema" },
+  ];
+
+export const sameAspect = (a: number | null, b: number | null) =>
+  a == null || b == null ? a === b : Math.abs(a - b) < 0.001;
+
+/** Whether the frame differs from the plain video, so the export has to rebuild it. */
+export const reframed = (look: Look) =>
+  look.aspect != null || isCropped(look.crop);
 
 /** Tag changes for the file: a string sets a tag, null removes it; strip drops them all on export. */
 export type Meta = { tags: Record<string, string | null>; strip: boolean };
@@ -62,7 +160,7 @@ export class Edit {
   inPt: number | null = null;
   outPt: number | null = null;
   tracks: Track[] = [];
-  look: Look = { rotate: 0, flip: false };
+  look: Look = defaultLook();
   overlays: Overlay[] = [];
   meta: Meta = { tags: {}, strip: false };
   sel = -1;
@@ -85,8 +183,11 @@ export class Edit {
       inPt: this.inPt,
       outPt: this.outPt,
       tracks: this.tracks.map(t => ({ ...t })),
-      look: { ...this.look },
-      overlays: this.overlays.map(o => ({ ...o })),
+      look: { ...this.look, crop: { ...this.look.crop } },
+      overlays: this.overlays.map(o => ({
+        ...o,
+        crop: o.crop && { ...o.crop },
+      })),
       meta: { tags: { ...this.meta.tags }, strip: this.meta.strip },
     };
   }
@@ -96,7 +197,8 @@ export class Edit {
     this.inPt = d.inPt;
     this.outPt = d.outPt;
     this.tracks = d.tracks;
-    this.look = d.look;
+    // edits saved before cropping and aspect ratios fill in the defaults
+    this.look = { ...defaultLook(), ...d.look };
     // edits saved before overlays existed don't have them
     this.overlays = d.overlays ?? [];
     this.meta = d.meta ?? { tags: {}, strip: false };
@@ -161,6 +263,7 @@ export class Edit {
       this.outPt == null &&
       this.look.rotate === 0 &&
       !this.look.flip &&
+      !reframed(this.look) &&
       !this.overlays.length &&
       !this.meta.strip &&
       !Object.keys(this.meta.tags).length &&

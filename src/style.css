@@ -664,12 +664,29 @@ kbd {
   border: 1px solid rgba(222, 220, 209, 0.06);
 }
 
+/* the output frame; its box holds the cropped video, which holds the whole picture */
+.frame,
+.vbox,
+.vrot {
+  position: absolute;
+}
+
+.frame,
+.vbox {
+  overflow: hidden;
+}
+
+.stage.pannable .vbox {
+  cursor: grab;
+}
+
+.stage.pannable .vbox:active {
+  cursor: grabbing;
+}
+
 .video {
   position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  object-fit: contain;
+  object-fit: fill;
   display: block;
 }
 
@@ -704,10 +721,35 @@ kbd {
   display: none;
 }
 
-.ov-item img {
+.ov-body {
+  width: 100%;
+  height: 100%;
+}
+
+.ov-image {
+  position: relative;
+  overflow: hidden;
+  height: auto;
+}
+
+.ov-image img {
   display: block;
   width: 100%;
   height: auto;
+  user-select: none;
+}
+
+.ov-image img.cropped {
+  position: absolute;
+  max-width: none;
+}
+
+.ov-text {
+  width: max-content;
+  height: auto;
+  white-space: pre;
+  text-align: center;
+  line-height: 1.2;
   user-select: none;
 }
 
@@ -3595,4 +3637,195 @@ kbd {
 
 .update-notes-head:first-child {
   margin-top: 0;
+}
+
+/* ---- crop, frame shape and overlay controls in the inspector */
+
+.row-between {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.link-btn {
+  color: var(--accent);
+  font-size: 12.5px;
+  font-weight: 500;
+}
+
+.link-btn:hover {
+  text-decoration: underline;
+}
+
+.btn-pair {
+  display: flex;
+  gap: 8px;
+}
+
+.btn-pair .btn {
+  flex: 1;
+}
+
+.text-input {
+  width: 100%;
+  height: auto;
+  min-height: 56px;
+  padding: 8px 10px;
+  resize: vertical;
+  line-height: 1.4;
+}
+
+.color-row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+
+.color-chip {
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border-radius: 50%;
+  border: 1px solid var(--border-strong);
+  flex-shrink: 0;
+  cursor: pointer;
+}
+
+.color-chip.active {
+  box-shadow:
+    0 0 0 2px var(--surface),
+    0 0 0 3.5px var(--accent);
+}
+
+.color-chip.none {
+  background: linear-gradient(
+    135deg,
+    transparent 45%,
+    #ff3b30 45%,
+    #ff3b30 55%,
+    transparent 55%
+  );
+}
+
+.color-chip.picker {
+  appearance: none;
+  -webkit-appearance: none;
+  background: conic-gradient(red, yellow, lime, cyan, blue, magenta, red);
+}
+
+.color-chip.picker::-webkit-color-swatch-wrapper {
+  padding: 0;
+  opacity: 0;
+}
+
+.ratio-grid {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 4px;
+}
+
+.ratio-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 7px 2px 6px;
+  border-radius: 9px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text-2);
+  font-size: 11.5px;
+}
+
+.ratio-btn:hover {
+  color: var(--text);
+  border-color: var(--border-strong);
+}
+
+.ratio-btn.active {
+  color: var(--text);
+  border-color: var(--accent);
+  background: var(--surface-2);
+}
+
+.ratio-box {
+  width: 22px;
+  height: 22px;
+  display: grid;
+  place-items: center;
+}
+
+.ratio-shape {
+  border: 1.5px solid currentColor;
+  border-radius: 3px;
+}
+
+.ratio-shape.dashed {
+  border-style: dashed;
+}
+
+/* ---- templates and images in the media pool */
+
+.media-thumb.image {
+  background:
+    repeating-conic-gradient(rgba(255, 255, 255, 0.06) 0 25%, transparent 0 50%)
+      0 0 / 10px 10px,
+    var(--stage);
+}
+
+.media-thumb.image img {
+  object-fit: contain;
+}
+
+.pool-tpls {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 2px;
+  padding: 2px 6px 8px;
+}
+
+.tpl-tile {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 3px;
+  border-radius: 8px;
+  color: var(--text-2);
+  font-size: 11px;
+  text-align: center;
+}
+
+.tpl-tile:hover {
+  background: var(--surface-2);
+  color: var(--text);
+}
+
+.tpl-prev {
+  position: relative;
+  aspect-ratio: 16 / 9;
+  border-radius: 6px;
+  overflow: hidden;
+  background: linear-gradient(135deg, #5b6470, #2f3540);
+}
+
+.tpl-prev > span {
+  position: absolute;
+  transform: translate(-50%, -50%);
+}
+
+.tpl-text {
+  white-space: nowrap;
+  line-height: 1.2;
+  padding: 0.1em 0.3em;
+  border-radius: 0.18em;
+  font-family:
+    "Google Sans Flex Variable", "Google Sans", system-ui, sans-serif;
+}
+
+.tpl-label {
+  padding: 0 2px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }

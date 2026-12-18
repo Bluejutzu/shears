@@ -58,14 +58,16 @@ import {
 } from "./actions";
 import { AudioEngine } from "./audio";
 import { iconBtn, renderSidebar, setTitle, toolBtn } from "./chrome";
-import { type Doc, Edit, type Track } from "./edit";
+import { defaultLook, type Doc, Edit, frameLayout, type Track } from "./edit";
 import { closeSession, restorable, scheduleEditSave } from "./home";
+import { rememberImages } from "./media";
 import { stageMenu, timelineMenu } from "./menus";
 import {
   getImage,
   IMAGE_EXTS,
   imageSize,
   newOverlay,
+  newTemplate,
   OverlayLayer,
 } from "./overlays";
 import {
@@ -142,7 +144,7 @@ export function loadTrackMedia(s: Session, t: Track) {
   }
 }
 
-/** Add an audio file as a new track starting at t (the playhead by default). */
+/** Add an audio file as a new track starting at t (the playhead by default). */
 export async function addAudioTrack(at?: number, file?: string) {
   const s = session;
   if (!s) return;
@@ -183,7 +185,7 @@ export async function addAudioTrack(at?: number, file?: string) {
   }
 }
 
-/** Size of the frame as shown and exported: after the file's own rotation and ours. */
+/** Size of the video picture after the file's own rotation and ours (before cropping). */
 export function frameSize(s: Session): [number, number] {
   const v = s.video;
   let w = v.videoWidth;
@@ -198,7 +200,23 @@ export function frameSize(s: Session): [number, number] {
   return r === 90 || r === 270 ? [hgt, w] : [w, hgt];
 }
 
-/** Lay an image over the video from t (the playhead by default) for up to 5 seconds. */
+/** Size of the output frame: after rotation, cropping and the aspect ratio. */
+export function canvasSize(s: Session): [number, number] {
+  const L = frameLayout(...frameSize(s), s.edit.look);
+  return [L.w, L.h];
+}
+
+/** Where new overlays start (the playhead by default) and how long they last (up to `max`s). */
+function overlaySpan(s: Session, at?: number, max = 5) {
+  const dur = s.probe.duration;
+  const start = clamp(at ?? s.video.currentTime, 0, Math.max(0, dur - 0.1));
+  return [
+    Math.round(start * 1000) / 1000,
+    Math.max(0.1, Math.min(max, dur - start)),
+  ] as const;
+}
+
+/** Lay an image over the video from t (the playhead by default) for up to 5 seconds. */
 export type ImageOpts = {
   seconds?: number;
   name?: string;
@@ -227,14 +245,11 @@ export async function addImage(
   try {
     const size = await imageSize(picked);
     if (session !== s) return;
-    const dur = s.probe.duration;
-    const start = clamp(at ?? s.video.currentTime, 0, Math.max(0, dur - 0.1));
-    const [fw, fh] = frameSize(s);
+    const [fw, fh] = canvasSize(s);
     const o = newOverlay(
       picked,
       opts.name ?? stem(picked),
-      Math.round(start * 1000) / 1000,
-      Math.max(0.1, Math.min(opts.seconds ?? 5, dur - start)),
+      ...overlaySpan(s, at, opts.seconds),
       size.w / size.h,
       fw / fh
     );
@@ -251,37 +266,79 @@ export async function addImage(
         Math.round((0.5 + opts.anchor[1] * (0.5 - tall / 2 - m)) * 1000) / 1000;
     }
     s.edit.addItems([o], []);
+    rememberImages([picked]);
   } catch {
     toast("Couldn't read that image", { body: basename(picked), error: true });
   }
 }
 
+/** Add a ready-made shape or text at t (the playhead by default). */
+export function addTemplate(id: string, at?: number) {
+  const s = session;
+  if (!s) return;
+  const [cw, ch] = canvasSize(s);
+  const o = newTemplate(id, ...overlaySpan(s, at), cw / ch);
+  if (o) s.edit.addItems([o], []);
+}
+
+const px = (el: HTMLElement, x: number, y: number, w: number, hgt: number) =>
+  Object.assign(el.style, {
+    left: `${x}px`,
+    top: `${y}px`,
+    width: `${w}px`,
+    height: `${hgt}px`,
+  });
+
+/** Lay out the preview like the export: the frame, the (cropped) video in it, overlays on top. */
 export function applyLook(s: Session) {
-  const { rotate, flip } = s.edit.look;
-  const v = s.video;
-  const r = s.els.stage.getBoundingClientRect();
-  let scale = 1;
-  if (
-    (rotate === 90 || rotate === 270) &&
-    v.videoWidth &&
-    v.videoHeight &&
-    r.width
-  ) {
-    const fitted = Math.min(r.width / v.videoWidth, r.height / v.videoHeight);
-    const turned = Math.min(r.width / v.videoHeight, r.height / v.videoWidth);
-    scale = turned / fitted;
-  }
-  v.style.transform =
-    rotate || flip
-      ? `rotate(${rotate}deg) scale(${scale})${flip ? " scaleX(-1)" : ""}`
-      : "";
+  const look = s.edit.look;
   const st = s.els.stage;
-  s.layer.place(st.clientWidth, st.clientHeight, ...frameSize(s));
+  const sw = st.clientWidth;
+  const sh = st.clientHeight;
+  if (!sw || !sh) return;
+  const [fw, fh] = frameSize(s);
+  const L = frameLayout(fw, fh, look);
+  const k = Math.min(sw / L.w, sh / L.h);
+  const left = (sw - L.w * k) / 2;
+  const top = (sh - L.h * k) / 2;
+  px(s.els.frame, left, top, L.w * k, L.h * k);
+  s.els.frame.style.background = look.bg;
+  px(s.els.vbox, L.vx * k, L.vy * k, L.vw * k, L.vh * k);
+  // the whole picture, shifted so the part that's kept lines up with the box
+  const FW = fw * L.k * k;
+  const FH = fh * L.k * k;
+  px(s.els.vrot, -look.crop.l * FW, -look.crop.t * FH, FW, FH);
+  const sideways = look.rotate === 90 || look.rotate === 270;
+  const [vw, vh] = sideways ? [FH, FW] : [FW, FH];
+  px(s.video, (FW - vw) / 2, (FH - vh) / 2, vw, vh);
+  s.video.style.transform =
+    look.rotate || look.flip
+      ? `rotate(${look.rotate}deg)${look.flip ? " scaleX(-1)" : ""}`
+      : "";
+  st.classList.toggle(
+    "pannable",
+    Math.abs(L.w - L.vw) > 1 || Math.abs(L.h - L.vh) > 1
+  );
+  s.layer.place(left, top, L.w * k, L.h * k);
 }
 
 // properties panel: re-render on change, but not while someone is dragging or typing in it
 export let propsFrame = 0;
 export let propsBusy = false;
+// clicking anywhere else leaves a field in the panel (buttons don't take focus), so it can catch up
+window.addEventListener(
+  "pointerdown",
+  e => {
+    const f = document.activeElement;
+    if (
+      (f instanceof HTMLInputElement || f instanceof HTMLTextAreaElement) &&
+      f.closest(".props") &&
+      !f.contains(e.target as Node)
+    )
+      f.blur();
+  },
+  true
+);
 window.addEventListener("pointerup", () => {
   if (!propsBusy) return;
   propsBusy = false;
@@ -293,8 +350,8 @@ export function scheduleProps(s: Session) {
     const el = s.els.props;
     const focused = document.activeElement;
     const typing =
-      focused instanceof HTMLInputElement &&
-      focused.type !== "range" &&
+      ((focused instanceof HTMLInputElement && focused.type !== "range") ||
+        focused instanceof HTMLTextAreaElement) &&
       el.contains(focused);
     if (propsBusy || typing || !store.settings.ui.propsOpen || !s.alive) return;
     renderProps(el, {
@@ -303,6 +360,7 @@ export function scheduleProps(s: Session) {
       edit: s.edit,
       addTrack: () => addAudioTrack(),
       addImage: () => addImage(),
+      addTemplate: id => addTemplate(id),
       showInfo,
       showMetadata,
     });
@@ -371,11 +429,59 @@ export function buildEditor(path: string, probe: Probe, saved: Doc | null) {
     { class: "stage-badge", hidden: true },
     "Removed · won't be exported"
   );
+  const vrot = h("div", { class: "vrot" }, video);
+  const vbox = h("div", { class: "vbox" }, vrot);
+  const frameEl = h("div", { class: "frame" }, vbox);
+  // when the video doesn't fill the frame (or overflows it), drag it to move it around
+  let panned = false;
+  vbox.addEventListener("pointerdown", ev => {
+    const s = session;
+    if (ev.button !== 0 || !s || s.edit !== edit) return;
+    const look = edit.look;
+    const L = frameLayout(...frameSize(s), look);
+    const k = frameEl.clientWidth / L.w;
+    const rx = (L.w - L.vw) * k;
+    const ry = (L.h - L.vh) * k;
+    if (Math.abs(rx) < 1 && Math.abs(ry) < 1) return;
+    const from = { x: look.panX, y: look.panY, cx: ev.clientX, cy: ev.clientY };
+    let moved = false;
+    vbox.setPointerCapture(ev.pointerId);
+    const move = (m: PointerEvent) => {
+      const dx = m.clientX - from.cx;
+      const dy = m.clientY - from.cy;
+      if (!moved && Math.hypot(dx, dy) < 4) return;
+      if (!moved) {
+        moved = true;
+        edit.checkpoint();
+      }
+      if (Math.abs(rx) >= 1)
+        look.panX = Math.round(clamp(from.x + dx / rx, 0, 1) * 1e4) / 1e4;
+      if (Math.abs(ry) >= 1)
+        look.panY = Math.round(clamp(from.y + dy / ry, 0, 1) * 1e4) / 1e4;
+      edit.onChange();
+    };
+    const up = () => {
+      panned = moved;
+      vbox.removeEventListener("pointermove", move);
+      vbox.removeEventListener("pointerup", up);
+      vbox.removeEventListener("pointercancel", up);
+    };
+    vbox.addEventListener("pointermove", move);
+    vbox.addEventListener("pointerup", up);
+    vbox.addEventListener("pointercancel", up);
+  });
   const stage = h(
     "div",
     {
       class: "stage",
-      onclick: (e: MouseEvent) => e.target === video && togglePlay(),
+      onclick: (e: MouseEvent) => {
+        if (panned) {
+          panned = false;
+          return;
+        }
+        if ([video, vrot, vbox, frameEl].some(x => x === e.target))
+          togglePlay();
+      },
       oncontextmenu: (e: MouseEvent) => {
         e.preventDefault();
         const item = (e.target as HTMLElement).closest<HTMLElement>(".ov-item");
@@ -398,7 +504,7 @@ export function buildEditor(path: string, probe: Probe, saved: Doc | null) {
         } else stageMenu(e);
       },
     },
-    video,
+    frameEl,
     layer.el,
     badge,
     stageMsg
@@ -675,6 +781,9 @@ export function buildEditor(path: string, probe: Probe, saved: Doc | null) {
     thumbsStarted: false,
     els: {
       stage,
+      frame: frameEl,
+      vbox,
+      vrot,
       cur,
       play,
       speed,
@@ -765,7 +874,7 @@ export function buildEditor(path: string, probe: Probe, saved: Doc | null) {
             inPt: null,
             outPt: null,
             tracks: sourceTracks(path, probe),
-            look: { rotate: 0, flip: false },
+            look: defaultLook(),
             overlays: [],
           });
           edit.onChange();

@@ -21,7 +21,7 @@ import { openSettings, store } from "../shared/settings";
 import { basename, h, icon, menuOpen, modalOpen, toast } from "../shared/ui";
 import { checkForUpdates } from "../shared/updates";
 import { seek } from "./actions";
-import { addAudioTrack, addImage } from "./editor";
+import { addAudioTrack, addImage, addTemplate } from "./editor";
 import {
   closeSession,
   flushAll,
@@ -131,6 +131,8 @@ export function renderSidebar() {
       open: openFile,
       removeRecent: p => recents.remove(p),
       addAudio: session ? p => addAudioTrack(undefined, p) : undefined,
+      addImage: session ? p => addImage(undefined, p) : undefined,
+      addTemplate: session ? id => addTemplate(id) : undefined,
     }),
     sidebarFooter(() => closeSession())
   );

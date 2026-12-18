@@ -5,7 +5,9 @@ A fast, lightweight video cutter for Windows. Open a clip in a second, cut out w
 - Split, trim and remove parts with the usual shortcuts, mark a range and keep only that
 - Fast lossless export that just copies the video, or re-encode with GPU encoders, a size limit or a lower resolution
 - Several audio tracks with volume, mute and solo, plus added audio files
-- Image overlays, metadata editing (title, date, location, device) and a media pool of watched folders
+- Crop the video and reframe it as 9:16, 1:1, 4:5 and more, with bars or filling the frame
+- Image, shape and text overlays you can crop, rotate and color, plus ready-made templates like black bars and captions
+- Metadata editing (title, date, location, device) and a media pool of watched folders and saved images
 - Two themes: the default Shears look and Material 3
 
 ## Install

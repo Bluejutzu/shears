@@ -28,6 +28,7 @@ import {
   Pause,
   Play,
   Plus,
+  RectangleHorizontal,
   Redo2,
   Replace,
   RotateCw,
@@ -35,9 +36,11 @@ import {
   Scissors,
   ScissorsLineDashed,
   SendToBack,
+  Shapes,
   SquareDashedMousePointer,
   Tags,
   Trash,
+  Type,
   Undo2,
   Volume2,
   VolumeX,
@@ -67,10 +70,24 @@ import {
   togglePlay,
 } from "./actions";
 import { addFromLibrary } from "./chrome";
-import { type Look, type Overlay, type Track } from "./edit";
-import { addAudioTrack, addImage, frameSize, scheduleProps } from "./editor";
+import {
+  ASPECTS,
+  isCropped,
+  type Look,
+  noCrop,
+  type Overlay,
+  sameAspect,
+  type Track,
+} from "./edit";
+import {
+  addAudioTrack,
+  addImage,
+  addTemplate,
+  canvasSize,
+  scheduleProps,
+} from "./editor";
 import { keyLabel } from "./keys";
-import { getImage } from "./overlays";
+import { getImage, kindName, kindOf, TEMPLATES } from "./overlays";
 import {
   showInfo,
   showMetadata,
@@ -225,6 +242,16 @@ export function marksMenu(t: number): MenuItem {
   };
 }
 
+const templatesMenu = (t?: number): MenuItem => ({
+  label: "Shape or text",
+  icon: Shapes,
+  items: TEMPLATES.map(tp => ({
+    label: tp.label,
+    icon: tp.make(1).kind === "text" ? Type : Shapes,
+    run: () => addTemplate(tp.id, t),
+  })),
+});
+
 export const addMenu = (t: number): MenuItem => ({
   label: "Add",
   icon: Plus,
@@ -240,6 +267,7 @@ export const addMenu = (t: number): MenuItem => ({
       icon: ImageIcon,
       run: () => addFromLibrary(t),
     },
+    templatesMenu(t),
     {
       label: "Audio here…",
       icon: FileMusic,
@@ -326,6 +354,23 @@ export function clipMenu(t: number): MenuItem {
         icon: MoveHorizontal,
         checked: e.look.flip,
         run: () => e.setLook({ flip: !e.look.flip }),
+      },
+      {
+        label: "Aspect ratio",
+        icon: RectangleHorizontal,
+        hint: ASPECTS.find(a => sameAspect(a.value, e.look.aspect))?.label,
+        items: ASPECTS.map(a => ({
+          label: a.label,
+          hint: a.hint,
+          checked: sameAspect(a.value, e.look.aspect),
+          run: () => e.setLook({ aspect: a.value, panX: 0.5, panY: 0.5 }),
+        })),
+      },
+      {
+        label: "Reset crop",
+        icon: Crop,
+        disabled: !isCropped(e.look.crop),
+        run: () => e.setLook({ crop: noCrop() }),
       },
       "sep",
       { label: "Clip info", icon: Info, hint: hint("ctrl+i"), run: showInfo },
@@ -476,12 +521,21 @@ export function imageItems(
   const e = s.edit;
   const i = e.overlays.indexOf(o);
   const now = time();
-  const [fw, fh] = frameSize(s);
-  const img = getImage(o.path);
-  // image aspect over frame aspect: 1 means the image has the frame's shape
-  const fit = img.naturalWidth
-    ? img.naturalWidth / img.naturalHeight / (fw / fh)
-    : 1;
+  const [fw, fh] = canvasSize(s);
+  const kind = kindOf(o);
+  const img = kind === "image" ? getImage(o.path) : null;
+  const c = o.crop ?? { l: 0, t: 0, r: 0, b: 0 };
+  // what's shown over the frame's shape: 1 means it has the frame's shape
+  const fit =
+    kind === "shape"
+      ? 1
+      : img?.naturalWidth
+        ? (img.naturalWidth * (1 - c.l - c.r)) /
+          (img.naturalHeight * (1 - c.t - c.b)) /
+          (fw / fh)
+        : 1;
+  const sized = (scale: number): Partial<Overlay> =>
+    kind === "shape" ? { scale: 1, height: 1 } : { scale: ms(scale) };
   const set = (patch: Partial<Overlay>) => e.updateOverlay(o.id, patch);
   return [
     { section: `V${i + 2} · ${o.name}` },
@@ -517,15 +571,31 @@ export function imageItems(
           icon: Crosshair,
           run: () => set({ x: 0.5, y: 0.5 }),
         },
-        {
+        kind !== "text" && {
           label: "Fit to frame",
           icon: Scan,
-          run: () => set({ x: 0.5, y: 0.5, scale: ms(Math.min(1, fit)) }),
+          run: () => set({ x: 0.5, y: 0.5, ...sized(Math.min(1, fit)) }),
         },
-        {
+        kind !== "text" && {
           label: "Fill frame",
           icon: Maximize,
-          run: () => set({ x: 0.5, y: 0.5, scale: ms(Math.max(1, fit)) }),
+          run: () => set({ x: 0.5, y: 0.5, ...sized(Math.max(1, fit)) }),
+        },
+        {
+          label: "Rotate",
+          icon: RotateCw,
+          hint: `${o.rotate ?? 0}°`,
+          items: [0, 90, 180, 270].map(r => ({
+            label: `${r}°`,
+            checked: (o.rotate ?? 0) === r,
+            run: () => set({ rotate: r }),
+          })),
+        },
+        kind === "image" && {
+          label: "Reset crop",
+          icon: Crop,
+          disabled: !isCropped(o.crop),
+          run: () => set({ crop: undefined }),
         },
         "sep",
         {
@@ -557,7 +627,7 @@ export function imageItems(
         },
       ],
     },
-    {
+    kind === "image" && {
       label: "File",
       icon: FolderOpen,
       items: [
@@ -570,7 +640,7 @@ export function imageItems(
       ],
     },
     {
-      label: "Delete image",
+      label: `Delete ${kindName(o)}`,
       icon: Trash,
       hint: hint("delete"),
       danger: true,
@@ -614,6 +684,7 @@ export function timelineMenu(target: Target, ev: MouseEvent) {
         icon: ImageIcon,
         run: () => addFromLibrary(t),
       },
+      templatesMenu(t),
       {
         label: "Add audio here…",
         icon: FileMusic,
@@ -674,6 +745,7 @@ export function stageMenu(ev: MouseEvent) {
       icon: ImageIcon,
       run: () => addFromLibrary(t),
     },
+    templatesMenu(t),
     {
       label: "Paste",
       icon: ClipboardPaste,

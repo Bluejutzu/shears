@@ -94,6 +94,8 @@ export type Settings = {
   debug: DebugPrefs;
   /** folders whose videos always show up in the media pool */
   mediaFolders: string[];
+  /** images kept in the media pool, newest first */
+  mediaImages: string[];
   /** applies after a restart, only the active theme is loaded */
   theme: ThemeName;
   m3: M3Prefs;
@@ -146,6 +148,7 @@ const DEFAULTS: Settings = {
   },
   debug: { menuTriangle: false },
   mediaFolders: [],
+  mediaImages: [],
   theme: "shears",
   m3: { hue: 220, intensity: 60, brightness: 50 },
   updates: { auto: true, skipped: null, lastCheck: 0 },

@@ -3,14 +3,16 @@ import {
   Film,
   FolderOpen,
   GripVertical,
-  Image,
   ImagePlus,
   Info,
+  Layers,
   Link2,
   Link2Off,
   Plus,
+  Shapes,
   Tags,
   Trash,
+  Type,
 } from "lucide";
 
 import { api, type Probe } from "../shared/api";
@@ -21,11 +23,24 @@ import {
   fmtSize,
   h,
   icon,
+  menu,
   modal,
   segmented,
   toggle,
 } from "../shared/ui";
-import type { Edit, Look, Overlay, Track } from "./edit";
+import {
+  ASPECTS,
+  frameLayout,
+  isCropped,
+  noCrop,
+  sameAspect,
+  type Crop,
+  type Edit,
+  type Look,
+  type Overlay,
+  type Track,
+} from "./edit";
+import { kindName, kindOf, TEMPLATES } from "./overlays";
 
 type Ctx = {
   path: string;
@@ -33,6 +48,7 @@ type Ctx = {
   edit: Edit;
   addTrack: () => void;
   addImage: () => void;
+  addTemplate: (id: string) => void;
   showInfo: () => void;
   showMetadata: () => void;
 };
@@ -234,8 +250,108 @@ function sliderRow(
   );
 }
 
-function imageCard(o: Overlay, n: number, e: Edit) {
+/** Saves an undo step on the first change of a live edit (typing, picking a color). */
+function once(e: Edit) {
+  let done = false;
+  return () => {
+    if (!done) e.checkpoint();
+    done = true;
+  };
+}
+
+const SWATCHES = [
+  "#000000",
+  "#ffffff",
+  "#ff3b30",
+  "#ffcc00",
+  "#34c759",
+  "#0a84ff",
+];
+
+/** A few quick colors and a picker. `none` adds an off swatch (for text boxes). */
+function colorRow(
+  e: Edit,
+  label: string,
+  value: string | null,
+  live: (v: string) => void,
+  commit: (v: string | null) => void,
+  none = false
+) {
+  const start = once(e);
+  const same = (a: string | null, b: string | null) =>
+    (a ?? "").toLowerCase() === (b ?? "").toLowerCase();
+  return h(
+    "div",
+    { class: "gain-row" },
+    h("span", { class: "dim small label-w" }, label),
+    h(
+      "div",
+      { class: "color-row" },
+      none
+        ? h("button", {
+            class: `color-chip none${value == null ? " active" : ""}`,
+            "data-tip": "None",
+            onclick: () => commit(null),
+          })
+        : null,
+      ...SWATCHES.map(c =>
+        h("button", {
+          class: `color-chip${same(c, value) ? " active" : ""}`,
+          style: `background:${c}`,
+          "data-tip": c,
+          onclick: () => commit(c),
+        })
+      ),
+      h("input", {
+        class: `color-chip picker${value && !SWATCHES.some(c => same(c, value)) ? " active" : ""}`,
+        type: "color",
+        "data-tip": "Pick a color",
+        value: value ?? "#000000",
+        oninput: (ev: Event) => {
+          start();
+          live((ev.target as HTMLInputElement).value);
+          e.onChange();
+        },
+      })
+    )
+  );
+}
+
+/** Left/right/top/bottom crop sliders. Opposite sides can't eat more than 90% between them. */
+function cropRows(
+  e: Edit,
+  crop: Crop,
+  live: (c: Crop) => void,
+  commit: (c: Crop) => void
+) {
+  const side = (label: string, key: keyof Crop, other: keyof Crop) => {
+    const fix = (v: number) => ({
+      ...crop,
+      [key]: Math.round(Math.min(v, 0.9 - crop[other]) * 1000) / 1000,
+    });
+    return sliderRow(
+      e,
+      label,
+      crop[key],
+      { min: 0, max: 90, step: 0.5, unit: "%", k: 100 },
+      v => {
+        crop = fix(v);
+        live(crop);
+      },
+      v => commit(fix(v))
+    );
+  };
+  return [
+    side("Left", "l", "r"),
+    side("Right", "r", "l"),
+    side("Top", "t", "b"),
+    side("Bottom", "b", "t"),
+  ];
+}
+
+function overlayCard(o: Overlay, n: number, e: Edit) {
   const set = (patch: Partial<Overlay>) => e.updateOverlay(o.id, patch);
+  const kind = kindOf(o);
   const secs = (tip: string, value: number, apply: (v: number) => void) =>
     h(
       "label",
@@ -266,33 +382,105 @@ function imageCard(o: Overlay, n: number, e: Edit) {
         onchange: (ev: Event) =>
           set({ name: (ev.target as HTMLInputElement).value.trim() || o.name }),
       }),
-      h(
-        "button",
-        {
-          class: "icon-btn sm",
-          "data-tip": "Show file",
-          onclick: () => api.reveal(o.path),
-        },
-        icon(FolderOpen, 14)
-      ),
+      kind === "image" &&
+        h(
+          "button",
+          {
+            class: "icon-btn sm",
+            "data-tip": "Show file",
+            onclick: () => api.reveal(o.path),
+          },
+          icon(FolderOpen, 14)
+        ),
       h(
         "button",
         {
           class: "icon-btn sm danger",
-          "data-tip": "Delete image",
+          "data-tip": `Delete ${kindName(o)}`,
           onclick: () => e.removeItems([o.id]),
         },
         icon(Trash, 14)
       )
     ),
-    sliderRow(
-      e,
-      "Size",
-      o.scale,
-      { min: 2, max: 300, step: 1, unit: "%", k: 100 },
-      v => (o.scale = v),
-      v => set({ scale: v })
-    ),
+    kind === "text" &&
+      h(
+        "textarea",
+        {
+          class: "input text-input",
+          rows: "2",
+          spellcheck: "false",
+          placeholder: "Type something",
+          oninput: (() => {
+            const start = once(e);
+            return (ev: Event) => {
+              start();
+              o.text = (ev.target as HTMLTextAreaElement).value;
+              e.onChange();
+            };
+          })(),
+        },
+        o.text ?? ""
+      ),
+    kind === "text" &&
+      sliderRow(
+        e,
+        "Size",
+        o.size ?? 0.08,
+        { min: 1, max: 50, step: 0.5, unit: "%", k: 100 },
+        v => (o.size = v),
+        v => set({ size: v })
+      ),
+    kind === "shape" &&
+      segmented<NonNullable<Overlay["shape"]>>(
+        [
+          { label: "Rectangle", value: "rect" },
+          { label: "Ellipse", value: "ellipse" },
+        ],
+        o.shape ?? "rect",
+        shape => set({ shape })
+      ),
+    kind !== "text" &&
+      sliderRow(
+        e,
+        kind === "shape" ? "Width" : "Size",
+        o.scale,
+        { min: 1, max: 300, step: 1, unit: "%", k: 100 },
+        v => (o.scale = v),
+        v => set({ scale: v })
+      ),
+    kind === "shape" &&
+      sliderRow(
+        e,
+        "Height",
+        o.height ?? o.scale,
+        { min: 0.5, max: 300, step: 0.5, unit: "%", k: 100 },
+        v => (o.height = v),
+        v => set({ height: v })
+      ),
+    kind !== "image" &&
+      colorRow(
+        e,
+        "Color",
+        o.color ?? "#ffffff",
+        v => (o.color = v),
+        v => set({ color: v ?? "#ffffff" })
+      ),
+    kind === "text" &&
+      colorRow(
+        e,
+        "Box",
+        o.bg ?? null,
+        v => (o.bg = v),
+        v => set({ bg: v }),
+        true
+      ),
+    kind === "text" &&
+      h(
+        "div",
+        { class: "props-inline" },
+        h("span", {}, "Bold"),
+        toggle(!!o.bold, bold => set({ bold }))
+      ),
     sliderRow(
       e,
       "Opacity",
@@ -317,6 +505,44 @@ function imageCard(o: Overlay, n: number, e: Edit) {
       v => (o.y = v),
       v => set({ y: v })
     ),
+    sliderRow(
+      e,
+      "Rotate",
+      o.rotate ?? 0,
+      { min: -180, max: 180, step: 1, unit: "°" },
+      v => (o.rotate = v),
+      v => set({ rotate: v })
+    ),
+    kind === "image" &&
+      h(
+        "div",
+        { class: "props-inline" },
+        h("span", {}, "Flip horizontally"),
+        toggle(!!o.flip, flip => set({ flip }))
+      ),
+    kind === "image" &&
+      h(
+        "div",
+        { class: "props-label row-between" },
+        "Crop",
+        isCropped(o.crop) &&
+          h(
+            "button",
+            {
+              class: "link-btn",
+              onclick: () => set({ crop: undefined }),
+            },
+            "Reset"
+          )
+      ),
+    ...(kind === "image"
+      ? cropRows(
+          e,
+          o.crop ?? noCrop(),
+          c => (o.crop = c),
+          c => set({ crop: c })
+        )
+      : []),
     h(
       "div",
       { class: "gain-row" },
@@ -330,8 +556,38 @@ function imageCard(o: Overlay, n: number, e: Edit) {
     h(
       "div",
       { class: "track-sub dim small", title: o.path },
-      `${basename(o.path)} · ${fmt(o.start, false)} – ${fmt(o.start + o.duration, false)}`
+      `${kind === "image" ? basename(o.path) : o.shape === "ellipse" ? "Ellipse" : kind === "shape" ? "Rectangle" : "Text"} · ${fmt(o.start, false)} – ${fmt(o.start + o.duration, false)}`
     )
+  );
+}
+
+/** One button per aspect ratio, each with a little box of its shape. */
+function ratioGrid(e: Edit, videoAspect: number) {
+  return h(
+    "div",
+    { class: "ratio-grid" },
+    ...ASPECTS.map(a => {
+      const r = a.value ?? videoAspect;
+      const w = r >= 1 ? 20 : 20 * r;
+      const hgt = r >= 1 ? 20 / r : 20;
+      return h(
+        "button",
+        {
+          class: `ratio-btn${sameAspect(a.value, e.look.aspect) ? " active" : ""}`,
+          "data-tip": a.hint ?? "Same shape as the video",
+          onclick: () => e.setLook({ aspect: a.value, panX: 0.5, panY: 0.5 }),
+        },
+        h(
+          "span",
+          { class: "ratio-box" },
+          h("span", {
+            class: `ratio-shape${a.value == null ? " dashed" : ""}`,
+            style: `width:${w}px;height:${hgt}px`,
+          })
+        ),
+        h("span", {}, a.label)
+      );
+    })
   );
 }
 
@@ -363,6 +619,19 @@ export function renderProps(el: HTMLElement, ctx: Ctx) {
     activeTab =
       (["video", "image", "audio"] as Tab[]).find(t => has[t]) ?? "video";
   const nothing = !has.video && !has.image && !has.audio;
+  const sideways = (deg: number) =>
+    Math.abs((((deg % 180) + 180) % 180) - 90) < 1;
+  let videoAspect = ctx.probe.height
+    ? ctx.probe.width / ctx.probe.height
+    : 16 / 9;
+  if (sideways(ctx.probe.rotation ?? 0) !== sideways(look.rotate))
+    videoAspect = 1 / videoAspect;
+  // which ways the video can be moved in the frame
+  const L = frameLayout(videoAspect, 1, look);
+  const pan = {
+    x: Math.abs(L.w - L.vw) > 0.001,
+    y: Math.abs(L.h - L.vh) > 0.001,
+  };
 
   const before = new Map<string, DOMRect>();
   for (const card of el.querySelectorAll<HTMLElement>("[data-track]"))
@@ -424,6 +693,79 @@ export function renderProps(el: HTMLElement, ctx: Ctx) {
     h(
       "section",
       { class: "props-section" },
+      h(
+        "div",
+        { class: "props-heading" },
+        "Crop",
+        isCropped(look.crop) &&
+          h(
+            "button",
+            {
+              class: "link-btn",
+              onclick: () => e.setLook({ crop: noCrop() }),
+            },
+            "Reset"
+          )
+      ),
+      ...cropRows(
+        e,
+        look.crop,
+        c => (look.crop = c),
+        crop => e.setLook({ crop })
+      )
+    ),
+    h(
+      "section",
+      { class: "props-section" },
+      h("div", { class: "props-heading" }, "Frame"),
+      ratioGrid(e, videoAspect),
+      look.aspect != null &&
+        segmented<Look["fit"]>(
+          [
+            { label: "Fit · whole video", value: "fit" },
+            { label: "Fill · cut edges", value: "fill" },
+          ],
+          look.fit,
+          fit => e.setLook({ fit, panX: 0.5, panY: 0.5 })
+        ),
+      pan.x &&
+        sliderRow(
+          e,
+          "Across",
+          look.panX,
+          { min: 0, max: 100, step: 0.5, unit: "%", k: 100 },
+          v => (look.panX = v),
+          v => e.setLook({ panX: v })
+        ),
+      pan.y &&
+        sliderRow(
+          e,
+          "Down",
+          look.panY,
+          { min: 0, max: 100, step: 0.5, unit: "%", k: 100 },
+          v => (look.panY = v),
+          v => e.setLook({ panY: v })
+        ),
+      look.aspect != null &&
+        look.fit === "fit" &&
+        colorRow(
+          e,
+          "Bars",
+          look.bg,
+          v => (look.bg = v),
+          v => e.setLook({ bg: v ?? "#000000" })
+        ),
+      h(
+        "div",
+        { class: "form-hint" },
+        look.aspect == null
+          ? "Pick a shape to make a vertical or square version. Crop and reshaping re-encode the export."
+          : "Drag the video in the preview to move it around in the frame."
+      )
+    ),
+    h(
+      "section",
+      { class: "props-section" },
       h("div", { class: "props-heading" }, "Metadata"),
       h(
         "div",
@@ -466,22 +808,44 @@ export function renderProps(el: HTMLElement, ctx: Ctx) {
     ),
   ];
 
+  const addShape = h(
+    "button",
+    {
+      class: "btn btn-secondary btn-sm",
+      onclick: () =>
+        menu(
+          addShape,
+          TEMPLATES.map(t => ({
+            label: t.label,
+            icon: t.make(1).kind === "text" ? Type : Shapes,
+            run: () => ctx.addTemplate(t.id),
+          }))
+        ),
+    },
+    icon(Shapes, 14),
+    "Shape or text"
+  );
   const imageTab = () => [
     h(
       "div",
       { class: "track-list" },
-      ...selImages.map(o => imageCard(o, e.overlays.indexOf(o) + 2, e))
+      ...selImages.map(o => overlayCard(o, e.overlays.indexOf(o) + 2, e))
     ),
     h(
-      "button",
-      { class: "btn btn-secondary btn-sm btn-block", onclick: ctx.addImage },
-      icon(ImagePlus, 14),
-      "Add image"
+      "div",
+      { class: "btn-pair" },
+      h(
+        "button",
+        { class: "btn btn-secondary btn-sm", onclick: ctx.addImage },
+        icon(ImagePlus, 14),
+        "Image"
+      ),
+      addShape
     ),
     h(
       "div",
       { class: "form-hint" },
-      "Drag an image in the preview to move it (it snaps to the middle), or drag its corner to resize. Images are baked in when re-encoding."
+      "Drag an overlay in the preview to move it (it snaps to the middle), or drag its corner to resize. Overlays are baked in when re-encoding."
     ),
   ];
 
@@ -499,7 +863,7 @@ export function renderProps(el: HTMLElement, ctx: Ctx) {
       "div",
       { class: "insp-tabs" },
       tab("video", Film, "Video"),
-      tab("image", Image, "Image"),
+      tab("image", Layers, "Overlay"),
       tab("audio", AudioLines, "Audio")
     ),
     ...(nothing

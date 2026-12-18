@@ -50,8 +50,23 @@ export type ExportJob = {
     y: number;
     scale: number;
     opacity: number;
+    /** left, top, right, bottom */
+    crop: [number, number, number, number];
+    rotate: number;
+    flip: boolean;
   }[];
+  frame: ExportFrame | null;
   metadata: MetaEdit;
+};
+
+/** A cropped or reshaped output frame, in pixels of the video after rotation. */
+export type ExportFrame = {
+  /** x, y, width, height of the part that's kept */
+  crop: [number, number, number, number];
+  size: [number, number];
+  canvas: [number, number];
+  at: [number, number];
+  bg: string;
 };
 
 /** Tag changes on top of a file's own: a string sets a tag, null removes it. */
@@ -104,6 +119,8 @@ export const api = {
   makePreview: (input: string, duration: number, transcode: boolean) =>
     invoke<string>("make_preview", { input, duration, transcode }),
   export: (job: ExportJob) => invoke<number>("export", { job }),
+  writeTemp: (name: string, data: Uint8Array) =>
+    invoke<string>("write_temp", { name, data: Array.from(data) }),
   cancel: () => invoke<void>("cancel"),
   initialFile: () => invoke<string | null>("initial_file"),
   appInfo: () => invoke<AppInfo>("app_info"),

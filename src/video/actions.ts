@@ -5,6 +5,7 @@ import { framePath, saveSettings, store } from "../shared/settings";
 import { basename, fmt, menu, stem, toast } from "../shared/ui";
 import { type Overlay, type Track } from "./edit";
 import { openExport } from "./exporter";
+import { rememberImages } from "./media";
 import { ms } from "./menus";
 import { IMAGE_EXTS } from "./overlays";
 import { updateVolumeUI } from "./panels";
@@ -238,6 +239,7 @@ export async function replaceImage(o: Overlay) {
   });
   if (typeof picked !== "string" || session !== s) return;
   s?.edit.updateOverlay(o.id, { path: picked, name: stem(picked) });
+  rememberImages([picked]);
 }
 
 export function selectAll() {

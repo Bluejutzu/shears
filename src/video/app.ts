@@ -39,7 +39,12 @@ import {
 import { addAudioTrack, addImage, loadTrackMedia } from "./editor";
 import { flushAll, openFile, renderHome } from "./home";
 import { showShortcuts } from "./keys";
-import { addMediaFolder, poolVideos, startMediaWatch } from "./media";
+import {
+  addMediaFolder,
+  poolVideos,
+  rememberImages,
+  startMediaWatch,
+} from "./media";
 import { IMAGE_EXTS } from "./overlays";
 import { loop } from "./panels";
 import {
@@ -131,7 +136,7 @@ function setupChrome() {
           ? "Drop pictures to add them"
           : session
             ? "Drop a video to open it, or an image or audio file to add it"
-            : "Drop a video to open it";
+            : "Drop a video to open it, or images to keep them in the media pool";
     } else if (p.type === "leave") document.body.classList.remove("dragging");
     else if (p.type === "drop") {
       document.body.classList.remove("dragging");
@@ -154,8 +159,18 @@ function setupChrome() {
         }
       }
       const file = p.paths.find(x => VIDEO_EXTS.includes(ext(x)));
+      const images = p.paths.filter(x => IMAGE_EXTS.includes(ext(x)));
       if (file) openFile(file);
-      else if (p.paths.length) {
+      else if (images.length) {
+        // with nothing open, images go into the media pool for later
+        rememberImages(images);
+        toast(
+          images.length === 1
+            ? "Added to the media pool"
+            : `${images.length} images added to the media pool`,
+          { body: images.length === 1 ? basename(images[0]) : undefined }
+        );
+      } else if (p.paths.length) {
         // a dropped folder becomes a media pool folder
         api
           .listMedia(p.paths[0])

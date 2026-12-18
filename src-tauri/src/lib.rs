@@ -124,6 +124,7 @@ pub fn run() {
             ffmpeg::media_info,
             ffmpeg::save_frame,
             ffmpeg::make_preview,
+            ffmpeg::write_temp,
             ffmpeg::export,
             ffmpeg::cancel,
             ffmpeg::read_tags,

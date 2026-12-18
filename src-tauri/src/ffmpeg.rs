@@ -326,6 +326,7 @@ pub async fn thumbnail(app: AppHandle, path: String, at: f64) -> Result<String, 
 }
 
 const VIDEO_EXTS: &[&str] = &["mp4", "mov", "mkv", "webm", "m4v", "avi", "flv", "ts", "wmv", "mts", "m2ts", "3gp"];
+const IMAGE_EXTS: &[&str] = &["png", "jpg", "jpeg", "webp", "gif", "bmp"];
 
 #[derive(Serialize)]
 pub struct MediaFile {
@@ -335,7 +336,7 @@ pub struct MediaFile {
     modified: u64,
 }
 
-/// Videos directly inside a folder, newest first. Used for the media pool's watched folders.
+/// Videos and images directly inside a folder, newest first. Used for the media pool's watched folders.
 #[tauri::command]
 pub async fn list_media(dir: String) -> Result<Vec<MediaFile>, String> {
     blocking(move || {
@@ -346,7 +347,7 @@ pub async fn list_media(dir: String) -> Result<Vec<MediaFile>, String> {
                 let p = e.path();
                 let ext = p.extension()?.to_string_lossy().to_lowercase();
                 let meta = e.metadata().ok()?;
-                if !meta.is_file() || !VIDEO_EXTS.contains(&ext.as_str()) {
+                if !meta.is_file() || !(VIDEO_EXTS.contains(&ext.as_str()) || IMAGE_EXTS.contains(&ext.as_str())) {
                     return None;
                 }
                 let modified = meta.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?.as_millis() as u64;
@@ -554,7 +555,7 @@ pub struct AudioSource {
 }
 
 /// An image laid over the video from `start` to `end` (source timeline seconds).
-/// `x`/`y` are its center and `scale` its width, all as fractions of the frame.
+/// `x`/`y` are its center and `scale` its width (after cropping), all as fractions of the frame.
 #[derive(Deserialize, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct Overlay {
@@ -565,6 +566,42 @@ pub struct Overlay {
     y: f64,
     scale: f64,
     opacity: f64,
+    /// cut off the left, top, right and bottom, as fractions of the image
+    #[serde(default)]
+    crop: [f64; 4],
+    /// clockwise degrees
+    #[serde(default)]
+    rotate: f64,
+    #[serde(default)]
+    flip: bool,
+}
+
+/// The output frame when it's cropped or has its own aspect ratio, worked out by the app.
+/// Pixels are in the video after rotation.
+#[derive(Deserialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct Frame {
+    /// the part of the video that's kept: x, y, width, height
+    crop: [u32; 4],
+    /// how big that part ends up in the output
+    size: [u32; 2],
+    /// the output frame, and where the video goes in it
+    canvas: [u32; 2],
+    at: [u32; 2],
+    /// fills the frame around the video, like #000000
+    bg: String,
+}
+
+impl Frame {
+    fn filters(&self) -> String {
+        let [x, y, w, h] = self.crop;
+        let hex: String = self.bg.chars().filter(|c| c.is_ascii_hexdigit()).take(6).collect();
+        let bg = if hex.len() == 6 { hex } else { "000000".into() };
+        format!(
+            "crop={w}:{h}:{x}:{y},scale={}:{}:flags=lanczos,pad={}:{}:{}:{}:color=0x{bg},",
+            self.size[0], self.size[1], self.canvas[0], self.canvas[1], self.at[0], self.at[1]
+        )
+    }
 }
 
 #[derive(Deserialize)]
@@ -588,6 +625,9 @@ pub struct ExportJob {
     /// bottom first; only used when re-encoding
     #[serde(default)]
     overlays: Vec<Overlay>,
+    /// crop and aspect ratio; when set it replaces `height`. Only used when re-encoding
+    #[serde(default)]
+    frame: Option<Frame>,
     #[serde(default)]
     metadata: MetaEdit,
     /// the tag args, worked out once (it needs an ffprobe)
@@ -863,6 +903,9 @@ pub async fn write_metadata(input: String, output: Option<String>, edit: MetaEdi
 
 /// Width of the exported frame after rotation and scaling, so overlays can be sized in pixels.
 fn frame_width(job: &ExportJob) -> f64 {
+    if let Some(f) = &job.frame {
+        return f.canvas[0] as f64;
+    }
     let p = read_probe(&job.input).unwrap_or_default();
     let (mut w, mut h) = (p.width as f64, p.height as f64);
     let sideways = |deg: f64| (deg.rem_euclid(180.0) - 90.0).abs() < 1.0;
@@ -899,8 +942,22 @@ fn overlay_graph(job: &ExportJob, segs: &[[f64; 2]], video: &mut [String], input
         let input = inputs.add(strs(&["-i", &o.path]));
         let w = ((frame_w * o.scale).round() as u32).max(2);
         let names: String = hits.iter().map(|h| format!("[i{k}p{}]", h.0)).collect();
+        let [l, t, r, b] = o.crop.map(|c| c.clamp(0.0, 0.95));
+        let crop = if l + t + r + b > 0.0005 {
+            format!("crop=iw*{:.5}:ih*{:.5}:iw*{l:.5}:ih*{t:.5},", (1.0 - l - r).max(0.01), (1.0 - t - b).max(0.01))
+        } else {
+            String::new()
+        };
+        let flip = if o.flip { "hflip," } else { "" };
+        // turning grows the box to fit the corners, filled in see-through
+        let turn = if o.rotate.rem_euclid(360.0).abs() > 0.05 {
+            let a = o.rotate.to_radians();
+            format!("rotate={a:.6}:ow=rotw({a:.6}):oh=roth({a:.6}):c=none,")
+        } else {
+            String::new()
+        };
         graph.push_str(&format!(
-            "[{input}:v:0]scale={w}:-1,format=rgba,colorchannelmixer=aa={:.3},split={}{names};",
+            "[{input}:v:0]format=rgba,{crop}scale={w}:-1,{flip}{turn}colorchannelmixer=aa={:.3},split={}{names};",
             o.opacity.clamp(0.0, 1.0),
             hits.len()
         ));
@@ -961,6 +1018,20 @@ fn same_file(a: &str, b: &str) -> bool {
         (Ok(a), Ok(b)) => a == b,
         _ => false,
     }
+}
+
+/// Saves a picture the app drew (a shape or text overlay) so the export can lay it on.
+#[tauri::command]
+pub async fn write_temp(app: AppHandle, name: String, data: Vec<u8>) -> Result<String, String> {
+    blocking(move || {
+        let name = Path::new(&name).file_name().ok_or("Bad file name")?.to_owned();
+        let dir = store::cache_dir(&app)?.join("layers");
+        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        let path = dir.join(name);
+        std::fs::write(&path, data).map_err(|e| e.to_string())?;
+        Ok(path_str(&path))
+    })
+    .await
 }
 
 /// Returns the size of the exported file in bytes.
@@ -1106,7 +1177,10 @@ fn export_encode<R: Runtime>(app: &AppHandle<R>, jobs: &Jobs, job: &ExportJob, s
     // each kept part is its own seeked input, so ffmpeg never decodes the bits we threw away
     let main: Vec<usize> = segs.iter().map(|s| inputs.seek(&job.input, *s)).collect();
     let vf = video_filters(job.rotate, job.flip);
-    let scale = job.height.map(|h| format!("scale=-2:{h}:flags=lanczos,")).unwrap_or_default();
+    let scale = match &job.frame {
+        Some(f) => f.filters(),
+        None => job.height.map(|h| format!("scale=-2:{h}:flags=lanczos,")).unwrap_or_default(),
+    };
     for (i, input) in main.iter().enumerate() {
         graph.push_str(&format!("[{input}:v:0]{vf}{scale}format=yuv420p,setsar=1[v{i}];"));
     }
@@ -1210,7 +1284,21 @@ mod tests {
             ("com.apple.quicktime.make", Some("Apple")),
             ("com.apple.quicktime.location.ISO6709", Some("+52.5200+013.4050/")),
         ];
-        let logo = Overlay { path: path_str(&png), start: 4.0, end: 12.0, x: 0.75, y: 0.25, scale: 0.3, opacity: 0.8 };
+        let logo = Overlay {
+            path: path_str(&png),
+            start: 4.0,
+            end: 12.0,
+            x: 0.75,
+            y: 0.25,
+            scale: 0.3,
+            opacity: 0.8,
+            crop: [0.0; 4],
+            rotate: 0.0,
+            flip: false,
+        };
+        let turned = Overlay { crop: [0.1, 0.0, 0.2, 0.25], rotate: 30.0, flip: true, ..logo.clone() };
+        // 1080p turned vertical: the whole picture in a 1080x1920 frame, with bars above and below
+        let vertical = Frame { crop: [0, 0, 1920, 1080], size: [1080, 608], canvas: [1080, 1920], at: [0, 656], bg: "#ffffff".into() };
 
         struct Case {
             name: &'static str,
@@ -1223,6 +1311,7 @@ mod tests {
             target_mb: Option<f64>,
             rotate: u32,
             overlays: Vec<Overlay>,
+            frame: Option<Frame>,
             metadata: MetaEdit,
             want_tags: Vec<(&'static str, Option<&'static str>)>,
             want: f64,
@@ -1240,6 +1329,7 @@ mod tests {
             target_mb: None,
             rotate: 0,
             overlays: vec![],
+            frame: None,
             metadata: MetaEdit::default(),
             want_tags: vec![],
             want,
@@ -1264,6 +1354,11 @@ mod tests {
             Case {
                 overlays: vec![logo.clone()],
                 ..case("encode-overlay", &clip, false, "mix", vec![src(0, 0.0)], vec![[2.0, 6.0], [10.0, 14.0]], 8.0, 0.1, 1)
+            },
+            Case {
+                overlays: vec![turned],
+                frame: Some(vertical),
+                ..case("encode-frame", &clip, false, "mix", vec![src(0, 0.0)], vec![[2.0, 6.0]], 4.0, 0.1, 1)
             },
             Case {
                 metadata: edit.clone(),
@@ -1317,6 +1412,7 @@ mod tests {
                 flip: false,
                 source_rotation: 0.0,
                 overlays: c.overlays,
+                frame: c.frame.clone(),
                 metadata: c.metadata.clone(),
                 meta: OnceLock::new(),
             };
@@ -1351,6 +1447,9 @@ mod tests {
             }
             if c.rotate == 90 {
                 assert!(out.height > out.width, "{}: should be portrait", c.name);
+            }
+            if let Some(f) = &c.frame {
+                assert_eq!([out.width, out.height], [f.canvas[0] as u64, f.canvas[1] as u64], "{}: frame size", c.name);
             }
             if let Some(mb) = c.target_mb {
                 assert!(out.size as f64 <= mb * 1e6, "{}: {} bytes is over {mb} MB", c.name, out.size);

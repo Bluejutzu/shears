@@ -6,6 +6,8 @@ import {
   api,
   encoderLabel,
   type AudioSource,
+  type ExportFrame,
+  type ExportJob,
   type JobProgress,
   type Probe,
   type Tools,
@@ -29,11 +31,69 @@ import {
   segmented,
   toast,
 } from "../shared/ui";
-import type { Edit } from "./edit";
+import { frameLayout, reframed, type Edit, type Look } from "./edit";
+import { kindOf, rasterize } from "./overlays";
 
 const COPY_UNFRIENDLY = ["mkv", "flv", "ts", "avi", "wmv"];
 
 type Thumb = CanvasImageSource | undefined;
+
+const even = (v: number) => Math.max(2, Math.round(v / 2) * 2);
+const sideways = (deg: number) =>
+  Math.abs((((deg % 180) + 180) % 180) - 90) < 1;
+
+/**
+ * The exported frame's size, and for a cropped or reshaped one how the video gets there.
+ * `short` is the resolution preset, which sets the short side (1080 for a vertical 1080x1920).
+ */
+function outputFrame(probe: Probe, look: Look, short: number | null) {
+  let sw = probe.width || 16;
+  let sh = probe.height || 9;
+  // ffmpeg turns the video upright first, then applies our rotation
+  if (sideways(probe.rotation ?? 0) !== sideways(look.rotate))
+    [sw, sh] = [sh, sw];
+  const L = frameLayout(sw, sh, look);
+  const q =
+    short && short < Math.min(L.w, L.h) ? short / Math.min(L.w, L.h) : 1;
+  if (!reframed(look)) {
+    // the backend scales these by height itself
+    const height = q < 1 ? even(sh * q) : null;
+    return {
+      w: height ? Math.round((sw * height) / sh / 2) * 2 : sw,
+      h: height ?? sh,
+      height,
+      frame: null,
+    };
+  }
+  const W = even(L.w * q);
+  const H = even(L.h * q);
+  const c = look.crop;
+  // only the part of the video that lands inside the frame
+  const x0 = Math.max(0, -L.vx);
+  const y0 = Math.max(0, -L.vy);
+  const x1 = Math.min(L.vw, L.w - L.vx);
+  const y1 = Math.min(L.vh, L.h - L.vy);
+  const at: [number, number] = [
+    Math.floor((Math.max(0, L.vx) * q) / 2) * 2,
+    Math.floor((Math.max(0, L.vy) * q) / 2) * 2,
+  ];
+  const frame: ExportFrame = {
+    crop: [
+      Math.round(c.l * sw + x0 / L.k),
+      Math.round(c.t * sh + y0 / L.k),
+      Math.max(2, Math.floor((x1 - x0) / L.k)),
+      Math.max(2, Math.floor((y1 - y0) / L.k)),
+    ],
+    size: [
+      Math.min(even((x1 - x0) * q), Math.floor((W - at[0]) / 2) * 2),
+      Math.min(even((y1 - y0) * q), Math.floor((H - at[1]) / 2) * 2),
+    ],
+    canvas: [W, H],
+    at,
+    bg: look.bg,
+  };
+  return { w: W, h: H, height: null, frame };
+}
 
 /** Where a moment in the exported video comes from in the source. */
 function toSource(segments: [number, number][], t: number) {
@@ -131,23 +191,54 @@ export async function openExport(opts: {
   }
 
   const s: ExportPrefs = { ...store.settings.export };
-  if (s.height && s.height >= probe.height) s.height = null;
-  // only images that show up in a kept part matter
-  const overlays = edit.overlays
-    .filter(o =>
-      segments.some(([a, b]) => o.start < b && o.start + o.duration > a)
-    )
-    .map(o => ({
-      path: o.path,
-      start: o.start,
-      end: o.start + o.duration,
-      x: o.x,
-      y: o.y,
-      scale: o.scale,
-      opacity: o.opacity,
-    }));
-  // fast copy can't draw images onto the video
-  if (overlays.length) s.copy = false;
+  const full = outputFrame(probe, edit.look, null);
+  const short = Math.round(Math.min(full.w, full.h));
+  if (s.height && s.height >= short) s.height = null;
+  // only overlays that show up in a kept part matter
+  const overlays = edit.overlays.filter(
+    o =>
+      segments.some(([a, b]) => o.start < b && o.start + o.duration > a) &&
+      (kindOf(o) !== "text" || !!o.text?.trim())
+  );
+  const reshaped = reframed(edit.look);
+  // fast copy can't change the picture
+  const mustEncode = overlays.length > 0 || reshaped;
+  if (mustEncode) s.copy = false;
+  const encodeWhy = [
+    overlays.length &&
+      (overlays.length === 1 ? "the overlay" : `${overlays.length} overlays`),
+    reshaped && "the crop or frame shape",
+  ].filter(Boolean) as string[];
+  const why = encodeWhy.join(" and ");
+  const encodeHint = `${why[0]?.toUpperCase()}${why.slice(1)} ${encodeWhy.length > 1 || overlays.length > 1 ? "need" : "needs"} the video re-encoded (fast copy can't change pixels).`;
+
+  /** The overlays as the backend takes them, with shapes and text drawn into PNGs first. */
+  const overlayJobs = (W: number, H: number) =>
+    Promise.all(
+      overlays.map(async (o): Promise<ExportJob["overlays"][number]> => {
+        const base = {
+          start: o.start,
+          end: o.start + o.duration,
+          x: o.x,
+          y: o.y,
+          opacity: o.opacity,
+          rotate: o.rotate ?? 0,
+          flip: !!o.flip,
+        };
+        if (kindOf(o) === "image") {
+          const c = o.crop;
+          return {
+            ...base,
+            path: o.path,
+            scale: o.scale,
+            crop: c ? [c.l, c.t, c.r, c.b] : [0, 0, 0, 0],
+          };
+        }
+        const png = await rasterize(o, W, H);
+        const file = await api.writeTemp(`${o.id}-${W}x${H}.png`, png.data);
+        return { ...base, path: file, scale: png.w / W, crop: [0, 0, 0, 0] };
+      })
+    );
   const metaChanges = Object.keys(edit.meta.tags).length;
   const metaNote = edit.meta.strip
     ? "no metadata"
@@ -229,7 +320,7 @@ export async function openExport(opts: {
   }
 
   function render() {
-    const heights = [1080, 720, 480].filter(x => x < probe.height);
+    const heights = [1080, 720, 480].filter(x => x < short);
     const audioOptions: { label: string; value: ExportPrefs["audio"] }[] = [
       { label: active.length > 1 ? "Mix into one" : "Keep", value: "mix" },
     ];
@@ -298,7 +389,7 @@ export async function openExport(opts: {
           "Mode",
           segmented(
             [
-              ...(overlays.length
+              ...(mustEncode
                 ? []
                 : [{ label: "Fast · lossless", value: true }]),
               { label: "Re-encode", value: false },
@@ -306,8 +397,8 @@ export async function openExport(opts: {
             s.copy,
             copy => set({ copy })
           ),
-          overlays.length
-            ? `${overlays.length === 1 ? "The image needs" : `${overlays.length} images need`} to be drawn onto the video, so this re-encodes (fast copy can't change pixels).`
+          mustEncode
+            ? encodeHint
             : s.copy
               ? "Copies the original video, so it's near-instant. Cuts move back to the closest keyframe, so they can start a little early."
               : "Frame-accurate cuts, rotation baked in, and size/resolution options. Takes a bit longer."
@@ -318,7 +409,7 @@ export async function openExport(opts: {
             segmented(
               [
                 {
-                  label: `Original · ${probe.height}p`,
+                  label: `Original · ${short}p`,
                   value: null as number | null,
                 },
                 ...heights.map(x => ({
@@ -381,6 +472,16 @@ export async function openExport(opts: {
         "div",
         { class: "export-summary" },
         h("span", {}, `${fmt(outDur)} output`),
+        !s.copy && h("span", { class: "dot" }, "·"),
+        !s.copy &&
+          h(
+            "span",
+            {},
+            (() => {
+              const o = outputFrame(probe, edit.look, s.height);
+              return `${o.w}×${o.h}`;
+            })()
+          ),
         h("span", { class: "dot" }, "·"),
         h(
           "span",
@@ -437,7 +538,7 @@ export async function openExport(opts: {
     // don't let a forced re-encode (for images) change the remembered mode
     store.settings.export = {
       ...s,
-      copy: overlays.length ? store.settings.export.copy : s.copy,
+      copy: mustEncode ? store.settings.export.copy : s.copy,
     };
     saveSettings();
     const started = performance.now();
@@ -559,6 +660,8 @@ export async function openExport(opts: {
     });
 
     try {
+      const out = outputFrame(probe, edit.look, s.copy ? null : s.height);
+      const layers = s.copy ? [] : await overlayJobs(out.w, out.h);
       const size = await api.export({
         input: path,
         output,
@@ -567,12 +670,13 @@ export async function openExport(opts: {
         encoder: s.gpu ? encoder : "libx264",
         audio: s.audio,
         sources,
-        height: s.copy ? null : s.height,
+        height: s.copy ? null : out.height,
         targetMb: s.copy ? null : s.targetMb,
         rotate: edit.look.rotate,
         flip: edit.look.flip,
         sourceRotation: probe.rotation ?? 0,
-        overlays: s.copy ? [] : overlays,
+        overlays: layers,
+        frame: s.copy ? null : out.frame,
         metadata: edit.metaEdit(),
       });
       const secs = (performance.now() - started) / 1000;

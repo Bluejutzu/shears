@@ -8,6 +8,8 @@ import {
   Folder,
   FolderOpen,
   FolderPlus,
+  Image as ImageIcon,
+  ImagePlus,
   Play,
   RefreshCw,
   X,
@@ -18,6 +20,7 @@ import { saveSettings, store } from "../shared/settings";
 import {
   ago,
   basename,
+  ext,
   fmt,
   fmtSize,
   h,
@@ -26,6 +29,7 @@ import {
   toast,
   type MenuItem,
 } from "../shared/ui";
+import { IMAGE_EXTS, TEMPLATES, templatePreview } from "./overlays";
 
 type Info = { duration: number; thumb: string | null };
 
@@ -98,6 +102,33 @@ export async function addMediaFolder(dir?: string) {
   store.settings.mediaFolders = [...store.settings.mediaFolders, dir];
   saveSettings();
   await refreshMedia();
+}
+
+/** Keep images in the pool's Images group, newest first. */
+export function rememberImages(paths: string[]) {
+  const list = store.settings.mediaImages;
+  const next = [...new Set([...paths, ...list])].slice(0, 200);
+  if (next.join("|") === list.join("|")) return;
+  store.settings.mediaImages = next;
+  saveSettings();
+  changed();
+}
+
+async function addPoolImages() {
+  const picked = await open({
+    multiple: true,
+    directory: false,
+    filters: [{ name: "Images", extensions: IMAGE_EXTS }],
+  });
+  if (Array.isArray(picked) && picked.length) rememberImages(picked);
+}
+
+function forgetImage(path: string) {
+  store.settings.mediaImages = store.settings.mediaImages.filter(
+    p => p !== path
+  );
+  saveSettings();
+  changed();
 }
 
 function removeFolder(dir: string) {
@@ -175,10 +206,13 @@ type ItemOpts = {
   open: () => void;
   /** add this file's audio to the open clip as a new track */
   addAudio?: () => void;
+  /** an image: clicking lays it over the open clip instead of opening it */
+  image?: boolean;
   actions: MenuItem[];
 };
 
 function item(o: ItemOpts) {
+  if (o.image) return imageItem(o);
   const more = h(
     "button",
     {
@@ -239,6 +273,86 @@ function item(o: ItemOpts) {
   return el;
 }
 
+function imageItem(o: ItemOpts) {
+  const more = h(
+    "button",
+    {
+      class: "icon-btn sm more",
+      onclick: (e: MouseEvent) => {
+        e.stopPropagation();
+        menu(more, o.actions);
+      },
+    },
+    icon(Ellipsis, 15)
+  );
+  const thumb = h(
+    "div",
+    { class: "media-thumb image" },
+    h("img", {
+      src: fileUrl(o.path),
+      alt: "",
+      draggable: "false",
+      loading: "lazy",
+      onerror: (e: Event) =>
+        (e.target as HTMLElement).replaceWith(icon(ImageIcon, 16, 1.5)),
+    })
+  );
+  return h(
+    "div",
+    {
+      class: "media-item",
+      role: "button",
+      title: o.path,
+      onclick: o.open,
+      oncontextmenu: (e: MouseEvent) => {
+        e.preventDefault();
+        menu({ x: e.clientX, y: e.clientY }, [
+          { label: "Add to the clip", icon: ImagePlus, run: o.open },
+          {
+            label: "Copy path",
+            icon: Copy,
+            run: () => navigator.clipboard?.writeText(o.path),
+          },
+          "sep",
+          ...o.actions,
+        ]);
+      },
+    },
+    thumb,
+    h(
+      "div",
+      { class: "media-text" },
+      h("div", { class: "media-name" }, o.name),
+      h("div", { class: "media-meta" }, o.meta)
+    ),
+    more
+  );
+}
+
+const needClip = () =>
+  toast("Open a video first", {
+    body: "Images and templates from the pool get laid over the open clip.",
+  });
+
+function templateGrid(add?: (id: string) => void) {
+  return h(
+    "div",
+    { class: "pool-tpls" },
+    ...TEMPLATES.map(t =>
+      h(
+        "button",
+        {
+          class: "tpl-tile",
+          "data-tip": `Add ${t.label.toLowerCase()} at the playhead`,
+          onclick: () => (add ? add(t.id) : needClip()),
+        },
+        templatePreview(t),
+        h("span", { class: "tpl-label" }, t.short ?? t.label)
+      )
+    )
+  );
+}
+
 function group(
   id: string,
   title: string,
@@ -292,9 +406,15 @@ export function renderMediaPool(opts: {
   open: (path: string) => void;
   removeRecent: (path: string) => void;
   addAudio?: (path: string) => void;
+  /** these two are missing when no clip is open */
+  addImage?: (path: string) => void;
+  addTemplate?: (id: string) => void;
 }) {
   const addAudio = (path: string) =>
     opts.addAudio && (() => opts.addAudio!(path));
+  const addImage = (path: string) => () =>
+    opts.addImage ? opts.addImage(path) : needClip();
+  const isImage = (path: string) => IMAGE_EXTS.includes(ext(path));
   const groups: Node[] = [];
   const recents = store.recents;
   if (recents.length) {
@@ -330,6 +450,65 @@ export function renderMediaPool(opts: {
       )
     );
   }
+
+  groups.push(
+    group("templates", "Templates", null, [templateGrid(opts.addTemplate)])
+  );
+
+  const images = store.settings.mediaImages;
+  const addImages = h(
+    "button",
+    {
+      class: "icon-btn sm more",
+      "data-tip": "Add images to keep them handy",
+      onclick: (e: MouseEvent) => {
+        e.stopPropagation();
+        addPoolImages();
+      },
+    },
+    icon(ImagePlus, 15)
+  );
+  groups.push(
+    group(
+      "images",
+      "Images",
+      images.length,
+      images.length
+        ? images.map(p =>
+            item({
+              path: p,
+              name: basename(p),
+              meta: ext(p).toUpperCase(),
+              key: p,
+              current: false,
+              image: true,
+              open: addImage(p),
+              actions: [
+                {
+                  label: "Show in folder",
+                  icon: FolderOpen,
+                  run: () => api.reveal(p),
+                },
+                {
+                  label: "Remove from media pool",
+                  icon: X,
+                  danger: true,
+                  run: () => forgetImage(p),
+                },
+              ],
+            })
+          )
+        : [
+            h(
+              "div",
+              { class: "media-note" },
+              "Drop images onto the window or add some here, and they stay around for every clip."
+            ),
+          ],
+      addImages,
+      [{ label: "Add images…", icon: ImagePlus, run: addPoolImages }]
+    )
+  );
 
   for (const dir of store.settings.mediaFolders) {
     const listing = listings.get(dir);
@@ -371,7 +550,10 @@ export function renderMediaPool(opts: {
                 meta: fmtSize(f.size),
                 key: infoKey(f.path, f.modified),
                 current: opts.current === f.path,
-                open: () => opts.open(f.path),
+                image: isImage(f.path),
+                open: isImage(f.path)
+                  ? addImage(f.path)
+                  : () => opts.open(f.path),
                 addAudio: addAudio(f.path),
                 actions: [
                   {
@@ -382,7 +564,7 @@ export function renderMediaPool(opts: {
                 ],
               })
             )
-          : [h("div", { class: "media-note" }, "No videos in here yet")];
+          : [h("div", { class: "media-note" }, "Nothing in here yet")];
     groups.push(
       group(
         dir,
@@ -406,7 +588,7 @@ export function renderMediaPool(opts: {
         "button",
         {
           class: "icon-btn sm",
-          "data-tip": "Add a folder: its videos always show up here",
+          "data-tip": "Add a folder: its videos and images always show up here",
           onclick: () => addMediaFolder(),
         },
         icon(FolderPlus, 15)

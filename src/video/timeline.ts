@@ -1,4 +1,4 @@
-import { Film, Image, Link2, Link2Off, Plus } from "lucide";
+import { Film, Image, Link2, Link2Off, Plus, Shapes, Type } from "lucide";
 
 import { dbToGain, fmt, fmtDb, h, icon } from "../shared/ui";
 import type { Edit, Overlay, Track } from "./edit";
@@ -381,7 +381,10 @@ export class Timeline {
     if (o)
       return [
         h("span", { class: "tl-tag" }, `V${n}`),
-        icon(Image, 14),
+        icon(
+          o.kind === "text" ? Type : o.kind === "shape" ? Shapes : Image,
+          14
+        ),
         h("span", { class: "tl-name", title: o.name }, o.name),
       ];
     const t = e.track(id)!;
@@ -912,7 +915,15 @@ export class Timeline {
     ctx.clip();
     ctx.fillStyle = C.imageClip;
     ctx.fillRect(x0, lane.y, x1 - x0, lane.h);
-    const img = this.hooks.image(o.path);
+    // shapes and text have no file: show their color instead
+    const img = o.path ? this.hooks.image(o.path) : null;
+    const tint = o.kind === "shape" ? o.color : o.kind === "text" ? o.bg : null;
+    if (tint) {
+      ctx.globalAlpha = 0.55;
+      ctx.fillStyle = tint;
+      ctx.fillRect(x0, lane.y, x1 - x0, lane.h);
+      ctx.globalAlpha = 1;
+    }
     if (img?.naturalWidth) {
       const tw = (lane.h * img.naturalWidth) / img.naturalHeight;
       ctx.globalAlpha = 0.85;
@@ -934,7 +945,8 @@ export class Timeline {
           this.x(s.end) - this.x(s.start),
           lane.h
         );
-    const label = o.name;
+    const label =
+      o.kind === "text" ? (o.text?.split("\n")[0] ?? "") || o.name : o.name;
     const tw = ctx.measureText(label).width + 12;
     if (x1 - x0 > tw + 8) {
       const lx = Math.max(x0, 0) + 4;
