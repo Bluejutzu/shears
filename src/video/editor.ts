@@ -58,6 +58,7 @@ import {
 } from "./actions";
 import { AudioEngine } from "./audio";
 import { CaptionLayer } from "./captions";
+import { captionsToolbar } from "./captionsPanel";
 import { iconBtn, renderSidebar, setTitle, toolBtn } from "./chrome";
 import {
   defaultLook,
@@ -80,6 +81,7 @@ import {
   newTemplate,
   OverlayLayer,
 } from "./overlays";
+import { resetPage, reviewBar } from "./pages";
 import {
   genThumbs,
   previewFallback,
@@ -688,7 +690,7 @@ export function buildEditor(path: string, probe: Probe, saved: Doc | null) {
   collapseToggle.id = "collapse-toggle";
   const toolbar = h(
     "div",
-    { class: "toolbar" },
+    { class: "toolbar edit-toolbar" },
     h(
       "div",
       { class: "tool-group" },
@@ -774,11 +776,13 @@ export function buildEditor(path: string, probe: Probe, saved: Doc | null) {
       saveSettings();
     }
   );
+  const capTools = captionsToolbar(edit);
   editorCol.append(
     stage,
     stageSplit,
     transport,
-    h("div", { class: "panel" }, toolbar, tlHost),
+    reviewBar(),
+    h("div", { class: "panel" }, toolbar, capTools.el, tlHost),
     h(
       "div",
       { class: "statusbar" },
@@ -885,6 +889,7 @@ export function buildEditor(path: string, probe: Probe, saved: Doc | null) {
     },
   };
   setSession(s);
+  resetPage();
   engine.setMaster(store.settings.volumeDb, false);
 
   edit.onChange = () => {
@@ -896,6 +901,7 @@ export function buildEditor(path: string, probe: Probe, saved: Doc | null) {
     applyLook(s);
     layer.update(video.currentTime);
     caps.invalidate();
+    capTools.refresh();
     scheduleProps(s);
     scheduleEditSave(s);
   };

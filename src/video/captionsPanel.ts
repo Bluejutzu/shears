@@ -4,14 +4,19 @@ import {
   Captions as CaptionsIcon,
   Download,
   Ellipsis,
+  FoldHorizontal,
+  Merge,
   FileText,
   Plus,
   RefreshCw,
+  Scissors,
   Settings2,
   ShieldCheck,
   Trash,
   TriangleAlert,
   X,
+  ZoomIn,
+  ZoomOut,
 } from "lucide";
 
 import { api, type AudioSource } from "../shared/api";
@@ -59,9 +64,10 @@ import {
   splitAt,
   subtitleFile,
 } from "./captions";
-import { openSettingsAt } from "./chrome";
+import { iconBtn, openSettingsAt, toolBtn } from "./chrome";
 import type { Edit } from "./edit";
-import { colorRow, once, setInspectorTab, sliderRow } from "./props";
+import { setPage } from "./pages";
+import { colorRow, once, sliderRow } from "./props";
 import { session, tools } from "./state";
 
 // ---- making captions
@@ -371,11 +377,11 @@ export async function generateCaptions() {
           : newCaptions(words, res.language)
       );
       e.selected = ["captions"];
-      setInspectorTab("captions");
       e.onChange();
+      setPage("captions");
       close();
       toast(`${words.length} words captioned`, {
-        body: "Fix words in the Captions tab, and press 1–9 while playing to color who's talking.",
+        body: "Fix any word in the list, and press 1–9 while playing to color who's talking.",
       });
     } catch (err) {
       const msg = String(err);
@@ -484,7 +490,96 @@ export async function saveSubtitles(kind: "srt" | "vtt") {
   }
 }
 
-// ---- the Captions tab in the inspector
+// ---- the Captions page's toolbar, above the timeline
+
+export function captionsToolbar(e: Edit) {
+  const el = h("div", { class: "toolbar cap-toolbar" });
+  const sep = () => h("div", { class: "tool-sep" });
+  let key = "";
+  const refresh = () => {
+    const c = e.captions;
+    // only rebuilt when the speakers change, since it runs on every edit
+    const k = c ? JSON.stringify(c.speakers) : "";
+    if (k === key && el.childElementCount) return;
+    key = k;
+    const items = [
+      h(
+        "button",
+        {
+          class: `btn btn-sm ${c ? "btn-secondary" : "btn-primary"}`,
+          "data-key": "Ctrl Shift C",
+          onclick: generateCaptions,
+        },
+        icon(c ? RefreshCw : CaptionsIcon, 14),
+        c ? "Generate again" : "Generate captions"
+      ),
+      c && sep(),
+      c &&
+        h(
+          "div",
+          { class: "tool-group" },
+          toolBtn(
+            Scissors,
+            "Split",
+            "Split the caption at the playhead",
+            "S",
+            () => splitCaptionAt()
+          ),
+          toolBtn(Merge, "Join", "Join with the next caption", "G", () =>
+            mergeCaptionAt()
+          ),
+          toolBtn(
+            Trash,
+            "Delete",
+            "Delete the caption at the playhead",
+            "Del",
+            () => deleteCaptionAt()
+          )
+        ),
+      c && sep(),
+      c &&
+        h(
+          "div",
+          { class: "tool-group speaker-tools" },
+          ...c.speakers.map(sp =>
+            h(
+              "button",
+              {
+                class: "tool speaker-tool",
+                style: `--sp:${sp.color}`,
+                "data-tip": `Give the caption at the playhead to ${sp.name}`,
+                "data-key": sp.id <= 9 ? String(sp.id) : null,
+                onclick: () => setSpeakerAt(sp.id),
+              },
+              h("i", { class: "speaker-dot" }),
+              h("span", {}, sp.name)
+            )
+          ),
+          iconBtn(
+            Plus,
+            "New speaker for the caption at the playhead",
+            null,
+            () => setSpeakerAt(newSpeaker(c.speakers).id)
+          )
+        ),
+      h("div", { class: "spacer" }),
+      h(
+        "div",
+        { class: "tool-group" },
+        iconBtn(ZoomOut, "Zoom out", "-", () => session?.tl.zoomBy(1 / 1.5)),
+        iconBtn(FoldHorizontal, "Fit whole clip in the timeline", "\\", () =>
+          session?.tl.fit()
+        ),
+        iconBtn(ZoomIn, "Zoom in", "+", () => session?.tl.zoomBy(1.5))
+      ),
+    ];
+    el.replaceChildren(...(items.filter(Boolean) as Node[]));
+  };
+  refresh();
+  return { el, refresh };
+}
+
+// ---- the Captions panel, on the Captions page
 
 // the list of captions is only rebuilt when they change, so restyling stays snappy
 let list: {
@@ -996,7 +1091,7 @@ export function captionsTab(e: Edit): Node[] {
       h(
         "div",
         { class: "form-hint" },
-        "Click a caption to jump there. Enter saves and moves to the next one. Shift S splits the caption at the playhead."
+        "Click a caption to jump there. Enter saves and moves to the next one. S splits the caption at the playhead, G joins it with the next."
       )
     ),
   ];

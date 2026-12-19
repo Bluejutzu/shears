@@ -12,6 +12,7 @@ import { ago, basename, ext, fmt, h, icon, toast } from "../shared/ui";
 import { renderSidebar, setTitle, toolsChip } from "./chrome";
 import { type Doc } from "./edit";
 import { buildEditor } from "./editor";
+import { resetPage } from "./pages";
 import {
   mainEl,
   nextOpenToken,
@@ -245,6 +246,7 @@ export function closeSession(goHome = true) {
     s.engine.destroy();
     s.tl.destroy();
     setSession(null);
+    resetPage();
     theme.banner(null);
   }
   if (goHome) {

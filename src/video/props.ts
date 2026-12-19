@@ -44,6 +44,8 @@ import {
   type Track,
 } from "./edit";
 import { kindName, kindOf, TEMPLATES } from "./overlays";
+import { setPage } from "./pages";
+import { page } from "./state";
 
 type Ctx = {
   path: string;
@@ -59,11 +61,9 @@ type Ctx = {
   showMetadata: () => void;
 };
 
-export type InspectorTab = "video" | "image" | "audio" | "captions";
+export type InspectorTab = "video" | "image" | "audio";
 type Tab = InspectorTab;
 let activeTab: Tab = "video";
-// what was selected last time, to follow the selection onto (and off) the captions tab
-let lastSel = "";
 
 /** Switch tabs from outside, like "Show in Inspector" in a right-click menu. */
 export function setInspectorTab(tab: Tab) {
@@ -631,6 +631,24 @@ function animateMoves(el: HTMLElement, before: Map<string, DOMRect>) {
 
 export function renderProps(el: HTMLElement, ctx: Ctx) {
   const { edit: e } = ctx;
+  // the Captions page has its own panel here
+  if (page === "captions") {
+    const scroll = el.scrollTop;
+    el.replaceChildren(
+      h(
+        "div",
+        {
+          class: "props-title",
+          "data-tip": "Drag to move the panel to the other side",
+        },
+        icon(GripVertical, 14),
+        "Captions"
+      ),
+      ...captionsTab(e)
+    );
+    el.scrollTop = scroll;
+    return;
+  }
   const look = e.look;
   const selAudio = e.tracks.filter(t => e.isSelected(t.id));
   const selImages = e.overlays.filter(o => e.isSelected(o.id));
@@ -638,22 +656,11 @@ export function renderProps(el: HTMLElement, ctx: Ctx) {
     video: e.isSelected("video"),
     image: selImages.length > 0,
     audio: selAudio.length > 0,
-    // always there, so captions can be made from here
-    captions: true,
   };
-  const sel = e.selected.join();
-  if (sel !== lastSel) {
-    if (e.isSelected("captions")) activeTab = "captions";
-    else if (activeTab === "captions" && e.selected.length)
-      activeTab =
-        (["video", "image", "audio"] as Tab[]).find(t => has[t]) ?? "video";
-    lastSel = sel;
-  }
   if (!has[activeTab])
     activeTab =
       (["video", "image", "audio"] as Tab[]).find(t => has[t]) ?? "video";
-  const nothing =
-    !has.video && !has.image && !has.audio && activeTab !== "captions";
+  const nothing = !has.video && !has.image && !has.audio;
   const sideways = (deg: number) =>
     Math.abs((((deg % 180) + 180) % 180) - 90) < 1;
   let videoAspect = ctx.probe.height
@@ -900,37 +907,51 @@ export function renderProps(el: HTMLElement, ctx: Ctx) {
       { class: "insp-tabs" },
       tab("video", Film, "Video"),
       tab("image", Layers, "Overlay"),
-      tab("audio", AudioLines, "Audio"),
-      tab("captions", Captions, "Captions")
+      tab("audio", AudioLines, "Audio")
     ),
-    ...(nothing
+    ...(nothing && e.isSelected("captions")
       ? [
           h(
             "div",
             { class: "insp-empty" },
-            "Select a clip in the timeline to see its properties.",
-            h(
-              "div",
-              { class: "dim small" },
-              "Linked tracks get selected together with the video. Ctrl-click to add to the selection."
-            )
+            "Captions get styled and fixed on their own page."
           ),
           h(
             "button",
             {
               class: "btn btn-secondary btn-sm btn-block",
-              onclick: ctx.addTrack,
+              onclick: () => setPage("captions"),
             },
-            icon(Plus, 14),
-            "Add audio track"
+            icon(Captions, 14),
+            "Open the Captions page"
           ),
         ]
-      : activeTab === "video"
-        ? videoTab()
-        : activeTab === "image"
-          ? imageTab()
-          : activeTab === "captions"
-            ? captionsTab(e)
+      : nothing
+        ? [
+            h(
+              "div",
+              { class: "insp-empty" },
+              "Select a clip in the timeline to see its properties.",
+              h(
+                "div",
+                { class: "dim small" },
+                "Linked tracks get selected together with the video. Ctrl-click to add to the selection."
+              )
+            ),
+            h(
+              "button",
+              {
+                class: "btn btn-secondary btn-sm btn-block",
+                onclick: ctx.addTrack,
+              },
+              icon(Plus, 14),
+              "Add audio track"
+            ),
+          ]
+        : activeTab === "video"
+          ? videoTab()
+          : activeTab === "image"
+            ? imageTab()
             : audioTab())
   );
   el.scrollTop = scroll;

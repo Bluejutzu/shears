@@ -104,6 +104,7 @@ import {
 } from "./editor";
 import { keyLabel } from "./keys";
 import { getImage, kindName, kindOf, TEMPLATES } from "./overlays";
+import { setPage } from "./pages";
 import {
   showInfo,
   showMetadata,
@@ -112,7 +113,7 @@ import {
   toggleProps,
 } from "./panels";
 import { type InspectorTab, setInspectorTab } from "./props";
-import { clamp, MarkIn, MarkOut, session } from "./state";
+import { clamp, MarkIn, MarkOut, page, session } from "./state";
 import { type Target } from "./timeline";
 
 // ---- right-click menus: a few common actions up top, the rest grouped in submenus
@@ -740,7 +741,12 @@ export function captionItems(t: number): MenuItem[] {
       run: () => saveSubtitles("srt"),
     },
     "sep",
-    inspectorItem("captions"),
+    page !== "captions" && {
+      label: "Open the Captions page",
+      icon: Captions,
+      hint: hint("alt+2"),
+      run: () => setPage("captions"),
+    },
   ];
 }
 

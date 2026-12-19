@@ -25,13 +25,16 @@ import {
   trimBefore,
 } from "./actions";
 import {
+  deleteCaptionAt,
   generateCaptions,
+  mergeCaptionAt,
   setSpeakerAt,
   splitCaptionAt,
 } from "./captionsPanel";
 import { openSettingsAt, showSettings } from "./chrome";
 import { addAudioTrack, addImage, setCropping, toggleCrop } from "./editor";
 import { closeSession, openDialog } from "./home";
+import { setPage } from "./pages";
 import {
   showInfo,
   showMetadata,
@@ -39,7 +42,7 @@ import {
   toggleLinkedSelection,
   toggleProps,
 } from "./panels";
-import { appMode, session } from "./state";
+import { appMode, page, session } from "./state";
 
 // ---- keyboard
 
@@ -258,16 +261,45 @@ export const actions: Action[] = [
   },
   {
     group: "Captions",
-    label: "Speaker 1 to 9 for the caption at the playhead, 0 for nobody",
+    label:
+      "Speaker 1 to 9 for the caption at the playhead, 0 for nobody (Captions page)",
     keys: ["1", "0"],
     run: () => {},
     editor: true,
   },
   {
     group: "Captions",
-    label: "Split caption at playhead",
+    label: "Split caption at playhead (just S on the Captions page)",
     keys: ["shift+s"],
     run: () => splitCaptionAt(),
+    editor: true,
+  },
+  {
+    group: "Captions",
+    label: "Join caption with the next one (Captions page)",
+    keys: ["g"],
+    run: () => {},
+    editor: true,
+  },
+  {
+    group: "General",
+    label: "Edit page",
+    keys: ["alt+1"],
+    run: () => setPage("edit"),
+    editor: true,
+  },
+  {
+    group: "General",
+    label: "Captions page",
+    keys: ["alt+2"],
+    run: () => setPage("captions"),
+    editor: true,
+  },
+  {
+    group: "General",
+    label: "Review page (Esc goes back)",
+    keys: ["alt+3"],
+    run: () => setPage("review"),
     editor: true,
   },
   { group: "General", label: "Open video", keys: ["ctrl+o"], run: openDialog },
@@ -357,7 +389,21 @@ for (const a of actions)
 keymap.set("=", { ...keymap.get("+")!, run: pairs["="] });
 // the speaker keys share one row in the list
 for (let n = 0; n <= 9; n++)
-  keymap.set(String(n), { ...keymap.get("1")!, run: () => setSpeakerAt(n) });
+  keymap.set(String(n), {
+    ...keymap.get("1")!,
+    run: () => page === "captions" && setSpeakerAt(n),
+  });
+
+// on these pages a few keys do something else
+const pageKeys: Record<string, Record<string, () => void>> = {
+  captions: {
+    s: () => splitCaptionAt(),
+    g: () => mergeCaptionAt(),
+    delete: () => deleteCaptionAt(),
+    backspace: () => deleteCaptionAt(),
+  },
+  review: { escape: () => setPage("edit") },
+};
 
 export function comboOf(e: KeyboardEvent) {
   const key = e.key === " " ? "space" : e.key.toLowerCase();
@@ -399,7 +445,14 @@ document.addEventListener("keydown", e => {
     t.isContentEditable
   )
     return;
-  const a = keymap.get(comboOf(e));
+  const combo = comboOf(e);
+  const own = session && pageKeys[page]?.[combo];
+  if (own) {
+    e.preventDefault();
+    own();
+    return;
+  }
+  const a = keymap.get(combo);
   if (!a || (a.editor && !session)) return;
   e.preventDefault();
   a.run();

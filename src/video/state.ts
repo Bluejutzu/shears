@@ -107,5 +107,9 @@ export const setSession = (s: Session | null) => (session = s);
 export const setTools = (t: Tools | null) => (tools = t);
 export const setTheme = (t: Theme) => (theme = t);
 export const setAppMode = (m: "video" | "image") => (appMode = m);
+/** which page of the editor is showing, from the bar along the bottom */
+export type Page = "edit" | "captions" | "review";
+export let page: Page = "edit";
+export const setPageVar = (p: Page) => (page = p);
 export const setOpening = (v: boolean) => (opening = v);
 export const nextOpenToken = () => ++openToken;

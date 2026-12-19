@@ -4361,3 +4361,185 @@ kbd {
   border-radius: 50%;
   box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.25);
 }
+
+/* ---------- pages (Edit / Captions / Review), switched from the bar at the bottom ---------- */
+
+.app {
+  grid-template-rows: 44px 1fr auto;
+}
+
+.pagebar {
+  grid-row: 3;
+  grid-column: 1 / -1;
+  display: flex;
+  justify-content: center;
+  gap: 4px;
+  padding: 6px 0 8px;
+}
+
+.pagebar[hidden],
+body[data-mode="image"] .pagebar {
+  display: none;
+}
+
+.page-tab {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  height: 34px;
+  padding: 0 16px;
+  border-radius: 10px;
+  color: var(--text-3);
+  font-size: 13px;
+}
+
+.page-tab:hover {
+  color: var(--text);
+  background: var(--hover);
+}
+
+.page-tab.active {
+  color: var(--text);
+  background: var(--active);
+}
+
+.page-tab.active::after {
+  content: "";
+  position: absolute;
+  left: 16px;
+  right: 16px;
+  bottom: -5px;
+  height: 2px;
+  border-radius: 1px;
+  background: var(--accent);
+}
+
+/* the timeline has a toolbar per page */
+body:not([data-page="captions"]) .cap-toolbar,
+body[data-page="captions"] .edit-toolbar {
+  display: none;
+}
+
+.speaker-tool {
+  gap: 6px;
+}
+
+.speaker-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--sp);
+  flex-shrink: 0;
+}
+
+/* the captions panel is the point of the Captions page, so it always shows */
+body[data-page="captions"] .props-hidden .props,
+body[data-page="captions"] .props-hidden .split-v {
+  display: block;
+}
+
+body[data-page="captions"] .props-hidden .editor {
+  padding-right: 4px;
+}
+
+/* Review: just the picture and a simple bar */
+.review-bar {
+  display: none;
+}
+
+body[data-page="review"]:not([data-mode="image"]) .app {
+  grid-template-columns: 0 1fr;
+}
+
+body[data-page="review"] .editor {
+  padding-left: 16px;
+  padding-bottom: 4px;
+}
+
+body[data-page="review"] .props,
+body[data-page="review"] .split-v,
+body[data-page="review"] .split-h,
+body[data-page="review"] .transport,
+body[data-page="review"] .panel,
+body[data-page="review"] .statusbar,
+body[data-page="review"] .stage-badge,
+body[data-page="review"] .cap-hit {
+  display: none;
+}
+
+body[data-page="review"] .stage {
+  flex: 1 1 0 !important;
+}
+
+body[data-page="review"] .ov-layer * {
+  pointer-events: none;
+}
+
+body[data-page="review"] .review-bar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 4px 6px;
+}
+
+.review-bar .play-btn {
+  margin: 0;
+  flex-shrink: 0;
+}
+
+.review-time {
+  flex-shrink: 0;
+  min-width: 96px;
+}
+
+.review-scrub {
+  flex: 1;
+  height: 24px;
+  display: flex;
+  align-items: center;
+  cursor: pointer;
+  touch-action: none;
+}
+
+.review-track {
+  position: relative;
+  flex: 1;
+  height: 4px;
+  border-radius: 2px;
+  background: rgba(245, 244, 239, 0.18);
+}
+
+.review-fill {
+  position: absolute;
+  inset: 0 auto 0 0;
+  border-radius: 2px;
+  background: var(--accent);
+}
+
+.review-marks i {
+  position: absolute;
+  top: -3px;
+  width: 2px;
+  height: 10px;
+  margin-left: -1px;
+  border-radius: 1px;
+  background: var(--text-3);
+}
+
+.review-knob {
+  position: absolute;
+  top: 50%;
+  width: 14px;
+  height: 14px;
+  margin: -7px 0 0 -7px;
+  border-radius: 50%;
+  background: var(--text);
+  opacity: 0;
+  transition: opacity 0.15s;
+}
+
+.review-scrub:hover .review-knob,
+.review-scrub.dragging .review-knob {
+  opacity: 1;
+}
