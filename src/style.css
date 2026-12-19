@@ -4543,3 +4543,54 @@ body[data-page="review"] .review-bar {
 .review-scrub.dragging .review-knob {
   opacity: 1;
 }
+
+/* media pool tabs: Clips / Templates / Images */
+.media-head {
+  gap: 6px;
+  padding: 14px 10px 8px;
+}
+
+.pool-tabs {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 10px;
+  background: var(--active);
+}
+
+.pool-tab {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 6px;
+  border-radius: 7px;
+  color: var(--text-3);
+  font-size: 12.5px;
+  white-space: nowrap;
+}
+
+.pool-tab:hover {
+  color: var(--text);
+}
+
+.pool-tab.active {
+  background: var(--surface-2);
+  color: var(--text);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.25);
+}
+
+.pool-tab .media-count {
+  font-size: 11px;
+}
+
+/* notes straight in a tab, not under a group heading, don't need the indent */
+.media-scroll > .media-note,
+.media-scroll > .media-items > .media-note {
+  padding: 4px 8px 10px;
+}

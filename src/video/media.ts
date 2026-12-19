@@ -110,6 +110,8 @@ export function rememberImages(paths: string[]) {
   const next = [...new Set([...paths, ...list])].slice(0, 200);
   if (next.join("|") === list.join("|")) return;
   store.settings.mediaImages = next;
+  // show them where they landed
+  store.settings.ui.poolTab = "images";
   saveSettings();
   changed();
 }
@@ -451,64 +453,39 @@ export function renderMediaPool(opts: {
     );
   }
 
-  groups.push(
-    group("templates", "Templates", null, [templateGrid(opts.addTemplate)])
-  );
-
   const images = store.settings.mediaImages;
-  const addImages = h(
-    "button",
-    {
-      class: "icon-btn sm more",
-      "data-tip": "Add images to keep them handy",
-      onclick: (e: MouseEvent) => {
-        e.stopPropagation();
-        addPoolImages();
-      },
-    },
-    icon(ImagePlus, 15)
-  );
-  groups.push(
-    group(
-      "images",
-      "Images",
-      images.length,
-      images.length
-        ? images.map(p =>
-            item({
-              path: p,
-              name: basename(p),
-              meta: ext(p).toUpperCase(),
-              key: p,
-              current: false,
-              image: true,
-              open: addImage(p),
-              actions: [
-                {
-                  label: "Show in folder",
-                  icon: FolderOpen,
-                  run: () => api.reveal(p),
-                },
-                {
-                  label: "Remove from media pool",
-                  icon: X,
-                  danger: true,
-                  run: () => forgetImage(p),
-                },
-              ],
-            })
-          )
-        : [
-            h(
-              "div",
-              { class: "media-note" },
-              "Drop images onto the window or add some here, and they stay around for every clip."
-            ),
+  const imageList = images.length
+    ? images.map(p =>
+        item({
+          path: p,
+          name: basename(p),
+          meta: ext(p).toUpperCase(),
+          key: p,
+          current: false,
+          image: true,
+          open: addImage(p),
+          actions: [
+            {
+              label: "Show in folder",
+              icon: FolderOpen,
+              run: () => api.reveal(p),
+            },
+            {
+              label: "Remove from media pool",
+              icon: X,
+              danger: true,
+              run: () => forgetImage(p),
+            },
           ],
-      addImages,
-      [{ label: "Add images…", icon: ImagePlus, run: addPoolImages }]
-    )
-  );
+        })
+      )
+    : [
+        h(
+          "div",
+          { class: "media-note" },
+          "Drop images onto the window or add some here, and they stay around for every clip."
+        ),
+      ];
 
   for (const dir of store.settings.mediaFolders) {
     const listing = listings.get(dir);
@@ -577,40 +554,99 @@ export function renderMediaPool(opts: {
     );
   }
 
+  // clips, templates and images each get the whole column, so a long list of
+  // clips can't push the others out of sight
+  const ui = store.settings.ui;
+  const tab = ui.poolTab;
+  const clipCount =
+    recents.length + poolVideos().filter(f => !isImage(f.path)).length;
+  const tabBtn = (id: typeof tab, label: string, count = 0) =>
+    h(
+      "button",
+      {
+        class: `pool-tab${tab === id ? " active" : ""}`,
+        role: "tab",
+        "aria-selected": String(tab === id),
+        onclick: () => {
+          if (tab === id) return;
+          ui.poolTab = id;
+          saveSettings();
+          changed();
+        },
+      },
+      label,
+      count ? h("span", { class: "media-count" }, String(count)) : null
+    );
+  const action =
+    tab === "clips"
+      ? h(
+          "button",
+          {
+            class: "icon-btn sm",
+            "data-tip":
+              "Add a folder: its videos and images always show up here",
+            onclick: () => addMediaFolder(),
+          },
+          icon(FolderPlus, 15)
+        )
+      : tab === "images"
+        ? h(
+            "button",
+            {
+              class: "icon-btn sm",
+              "data-tip": "Add images to keep them handy",
+              onclick: () => addPoolImages(),
+            },
+            icon(ImagePlus, 15)
+          )
+        : null;
+
+  const body =
+    tab === "templates"
+      ? [
+          opts.addTemplate
+            ? null
+            : h(
+                "div",
+                { class: "media-note" },
+                "Open a video, then click one to add it at the playhead."
+              ),
+          templateGrid(opts.addTemplate),
+        ]
+      : tab === "images"
+        ? [h("div", { class: "media-items" }, ...imageList)]
+        : [
+            ...groups,
+            store.settings.mediaFolders.length
+              ? null
+              : h(
+                  "button",
+                  { class: "media-empty", onclick: () => addMediaFolder() },
+                  icon(Folder, 18, 1.5),
+                  h("span", {}, "Add a folder"),
+                  h(
+                    "span",
+                    { class: "dim small" },
+                    "Point it at your recordings folder and new clips show up here on their own. You can also drop a folder onto the window."
+                  )
+                ),
+          ];
+
   return h(
     "div",
     { class: "media-pool" },
     h(
       "div",
-      { class: "sb-section media-head" },
-      h("span", {}, "Media pool"),
+      { class: "media-head" },
       h(
-        "button",
-        {
-          class: "icon-btn sm",
-          "data-tip": "Add a folder: its videos and images always show up here",
-          onclick: () => addMediaFolder(),
-        },
-        icon(FolderPlus, 15)
-      )
+        "div",
+        { class: "pool-tabs", role: "tablist" },
+        tabBtn("clips", "Clips", clipCount),
+        tabBtn("templates", "Templates"),
+        tabBtn("images", "Images", images.length)
+      ),
+      action
     ),
-    h(
-      "div",
-      { class: "media-scroll" },
-      ...groups,
-      store.settings.mediaFolders.length
-        ? null
-        : h(
-            "button",
-            { class: "media-empty", onclick: () => addMediaFolder() },
-            icon(Folder, 18, 1.5),
-            h("span", {}, "Add a folder"),
-            h(
-              "span",
-              { class: "dim small" },
-              "Point it at your recordings folder and new clips show up here on their own. You can also drop a folder onto the window."
-            )
-          )
-    )
+    h("div", { class: "media-scroll" }, ...body)
   );
 }

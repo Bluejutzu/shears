@@ -99,6 +99,8 @@ export type Settings = {
     linkedSelection: boolean;
     /** media pool groups the user folded up */
     collapsed: string[];
+    /** which tab of the media pool is showing */
+    poolTab: "clips" | "templates" | "images";
     /** squeeze removed parts of the timeline down to thin markers */
     collapseRemoved: boolean;
   };
@@ -152,6 +154,7 @@ const DEFAULTS: Settings = {
     stageHeight: null,
     linkedSelection: true,
     collapsed: [],
+    poolTab: "clips",
     collapseRemoved: true,
   },
   images: {
