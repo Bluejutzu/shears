@@ -5,6 +5,7 @@ import {
   ArrowUp,
   BringToFront,
   Camera,
+  Captions,
   ChevronsRightLeft,
   ClipboardPaste,
   Clock,
@@ -23,6 +24,7 @@ import {
   Link2,
   ListRestart,
   Maximize,
+  Merge,
   MoveHorizontal,
   PanelRight,
   Pause,
@@ -30,6 +32,7 @@ import {
   Plus,
   RectangleHorizontal,
   Redo2,
+  RefreshCw,
   Replace,
   RotateCw,
   Scan,
@@ -42,6 +45,8 @@ import {
   Trash,
   Type,
   Undo2,
+  Users,
+  FileText,
   Volume2,
   VolumeX,
   X,
@@ -69,6 +74,16 @@ import {
   time,
   togglePlay,
 } from "./actions";
+import { newSpeaker } from "./captions";
+import {
+  deleteCaptionAt,
+  generateCaptions,
+  hasCaptionAt,
+  mergeCaptionAt,
+  saveSubtitles,
+  setSpeakerAt,
+  splitCaptionAt,
+} from "./captionsPanel";
 import { addFromLibrary } from "./chrome";
 import {
   ASPECTS,
@@ -274,6 +289,11 @@ export const addMenu = (t: number): MenuItem => ({
       icon: FileMusic,
       hint: hint("ctrl+shift+a"),
       run: () => addAudioTrack(t),
+    },
+    {
+      label: session?.edit.captions ? "Captions again…" : "Captions…",
+      icon: Captions,
+      run: generateCaptions,
     },
     "sep",
     pasteItem(t),
@@ -664,6 +684,66 @@ export function imageItems(
   ];
 }
 
+export function captionItems(t: number): MenuItem[] {
+  const c = session!.edit.captions;
+  if (!c) return [];
+  const on = hasCaptionAt(t);
+  return [
+    { section: on ? `Caption at ${fmt(t, false)}` : "CC · Captions" },
+    on && {
+      label: "Speaker",
+      icon: Users,
+      items: [
+        ...c.speakers.map(s => ({
+          label: s.name,
+          hint: s.id <= 9 ? String(s.id) : undefined,
+          run: () => setSpeakerAt(s.id, t),
+        })),
+        {
+          label: "New speaker",
+          icon: Plus,
+          run: () => setSpeakerAt(newSpeaker(c.speakers).id, t),
+        },
+        {
+          label: "Nobody",
+          hint: "0",
+          run: () => setSpeakerAt(0, t),
+        },
+      ],
+    },
+    on && {
+      label: "Split caption here",
+      icon: Scissors,
+      hint: hint("shift+s"),
+      run: () => splitCaptionAt(t),
+    },
+    on && {
+      label: "Join with the next one",
+      icon: Merge,
+      run: () => mergeCaptionAt(t),
+    },
+    on && {
+      label: "Delete caption",
+      icon: Trash,
+      danger: true,
+      run: () => deleteCaptionAt(t),
+    },
+    "sep",
+    {
+      label: "Generate again…",
+      icon: RefreshCw,
+      run: generateCaptions,
+    },
+    {
+      label: "Save as .srt…",
+      icon: FileText,
+      run: () => saveSubtitles("srt"),
+    },
+    "sep",
+    inspectorItem("captions"),
+  ];
+}
+
 export function timelineMenu(target: Target, ev: MouseEvent) {
   const s = session;
   if (!s) return;
@@ -676,6 +756,7 @@ export function timelineMenu(target: Target, ev: MouseEvent) {
   else if (track)
     items = trackItems(track, t, !!target.onClip, !!target.header);
   else if (target.area === "video") items = videoItems(t, !!target.header);
+  else if (target.area === "captions") items = captionItems(t);
   else if (target.area === "ruler")
     items = [
       { label: "Go here", icon: Play, run: () => seek(t) },

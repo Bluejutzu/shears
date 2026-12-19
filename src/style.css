@@ -3973,3 +3973,391 @@ kbd {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+/* ---------- captions ---------- */
+
+/* drawn over the video frame, above images */
+.cap-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 40;
+}
+
+.cap-hit {
+  position: absolute;
+  z-index: 41;
+  pointer-events: auto;
+  cursor: grab;
+  touch-action: none;
+  border-radius: 6px;
+}
+
+.cap-hit:hover {
+  outline: 1px dashed var(--border-strong);
+}
+
+.cap-hit.selected {
+  outline: 1.5px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.cap-hit[hidden] {
+  display: none;
+}
+
+.tl-head.captions .tl-tag {
+  letter-spacing: 0.02em;
+}
+
+.cap-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  text-align: center;
+  padding: 24px 12px 16px;
+}
+
+.cap-empty-title {
+  color: var(--text);
+  font-weight: 600;
+  font-size: 14px;
+}
+
+.cap-private {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.cap-empty ~ .btn-block {
+  margin-top: 6px;
+}
+
+.cap-head {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 2px 10px;
+}
+
+.cap-count {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.cap-presets {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(72px, 1fr));
+  gap: 6px;
+}
+
+.cap-preset {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 8px 4px 6px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--stage);
+  font-size: 11.5px;
+  color: var(--text-2);
+}
+
+.cap-preset:hover {
+  border-color: var(--border-strong);
+}
+
+.cap-preset.active {
+  border-color: var(--accent);
+  color: var(--text);
+}
+
+.cap-sample {
+  font-size: 17px;
+  line-height: 1.2;
+  padding: 1px 6px;
+  border-radius: 4px;
+}
+
+.speaker-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.speaker-row .input {
+  flex: 1;
+  min-width: 0;
+}
+
+.cue-list {
+  max-height: 340px;
+  overflow-y: auto;
+  margin: 0 -6px;
+  padding: 0 6px;
+}
+
+.cue-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  border-radius: 8px;
+  padding: 1px 2px;
+}
+
+.cue-row.active {
+  background: var(--active);
+}
+
+.cue-time {
+  font: 11.5px var(--mono);
+  color: var(--text-3);
+  padding: 4px 2px;
+  flex-shrink: 0;
+}
+
+.cue-time:hover {
+  color: var(--text);
+}
+
+.cue-speaker {
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  font-size: 11px;
+  font-weight: 600;
+  color: #fff;
+  background: color-mix(in srgb, var(--sp) 75%, black);
+  box-shadow: inset 0 0 0 1.5px var(--sp);
+}
+
+.cue-speaker.none {
+  background: none;
+  box-shadow: inset 0 0 0 1px var(--border-strong);
+  color: var(--text-3);
+}
+
+.cue-text {
+  flex: 1;
+  min-width: 0;
+}
+
+.cue-del {
+  opacity: 0;
+}
+
+.cue-row:hover .cue-del,
+.cue-del:focus-visible {
+  opacity: 1;
+}
+
+.cap-setup {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  text-align: center;
+  padding: 12px 8px 4px;
+}
+
+.foot-note {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-right: auto;
+}
+
+/* ---------- speech models (settings) ---------- */
+
+.privacy-note {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+  border: 1px solid color-mix(in srgb, var(--accent) 25%, transparent);
+  color: var(--text-2);
+  font-size: 12.5px;
+  margin-bottom: 14px;
+}
+
+.privacy-note .icon {
+  color: var(--accent);
+  margin-top: 1px;
+}
+
+.models {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.model-tools {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+
+.model-search {
+  flex: 1;
+  min-width: 0;
+}
+
+.model-list,
+.engine-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.model-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+}
+
+.model-row.active {
+  border-color: color-mix(in srgb, var(--accent) 55%, transparent);
+}
+
+.model-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.model-name {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-weight: 600;
+  font-size: 13.5px;
+}
+
+.model-name .chip,
+.model-actions .chip {
+  height: 20px;
+  padding: 0 7px;
+  font-size: 11px;
+  font-weight: 500;
+  border-radius: 6px;
+  background: var(--active);
+}
+
+.chip.accent {
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+}
+
+.model-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+  margin-top: 2px;
+}
+
+.model-dots {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.model-dots .dim {
+  margin-right: 3px;
+}
+
+.model-dots i {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--border-strong);
+}
+
+.model-dots i.on {
+  background: var(--accent);
+}
+
+.model-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.dl-progress {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 150px;
+}
+
+.dl-bar {
+  flex: 1;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--active);
+  overflow: hidden;
+}
+
+.dl-fill {
+  height: 100%;
+  width: 0;
+  background: var(--accent);
+  transition: width 0.2s linear;
+}
+
+.dl-text {
+  font-variant-numeric: tabular-nums;
+  min-width: 34px;
+  text-align: right;
+}
+
+.model-custom {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.model-custom .inline .input {
+  flex: 1;
+  min-width: 0;
+}
+
+.speaker-color {
+  appearance: none;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: none;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.speaker-color::-webkit-color-swatch-wrapper {
+  padding: 0;
+}
+
+.speaker-color::-webkit-color-swatch {
+  border: 0;
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.25);
+}

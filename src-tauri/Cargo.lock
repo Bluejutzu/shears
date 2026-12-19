@@ -3081,8 +3081,11 @@ dependencies = [
 name = "shears"
 version = "0.5.1"
 dependencies = [
+ "reqwest",
+ "rustls",
  "serde",
  "serde_json",
+ "sha2",
  "tauri",
  "tauri-build",
  "tauri-plugin-dialog",

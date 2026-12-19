@@ -290,6 +290,7 @@ export function openSettingsAt(
       session?.tl.invalidate();
     },
     checkUpdates: () => checkForUpdates(),
+    nvidia: tools?.encoder === "h264_nvenc",
   });
 }
 

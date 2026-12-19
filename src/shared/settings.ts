@@ -1,5 +1,6 @@
 import { open } from "@tauri-apps/plugin-dialog";
 import {
+  Captions,
   ExternalLink,
   FolderOpen,
   HardDrive,
@@ -18,6 +19,7 @@ import { SIZES } from "../images/doc";
 import { libraryDir } from "../images/library";
 import { api, REPO, type AppInfo, type Paths } from "./api";
 import { colourInput } from "./colour-picker";
+import { captionsView } from "./models";
 import { hueName, type Theme, type ThemeName } from "./themes";
 import type { M3Prefs } from "./themes/m3";
 import {
@@ -44,6 +46,16 @@ export type ExportPrefs = {
   height: number | null;
   targetMb: number | null;
   gpu: boolean;
+  /** burned into the picture, a subtitle track people can turn off, or both */
+  captions: "burn" | "track" | "both" | "none";
+};
+
+export type CaptionPrefs = {
+  /** the model to transcribe with: an id from the list, or a model file's path */
+  model: string;
+  /** model files the user pointed at themselves */
+  custom: { name: string; path: string }[];
+  language: string;
 };
 
 export type ImagePrefs = {
@@ -91,6 +103,7 @@ export type Settings = {
     collapseRemoved: boolean;
   };
   images: ImagePrefs;
+  captions: CaptionPrefs;
   debug: DebugPrefs;
   /** folders whose videos always show up in the media pool */
   mediaFolders: string[];
@@ -122,7 +135,14 @@ const DEFAULTS: Settings = {
   cacheDir: null,
   maxRecents: 15,
   rememberEdits: true,
-  export: { copy: true, audio: "mix", height: null, targetMb: null, gpu: true },
+  export: {
+    copy: true,
+    audio: "mix",
+    height: null,
+    targetMb: null,
+    gpu: true,
+    captions: "burn",
+  },
   volumeDb: 0,
   ui: {
     sidebarCollapsed: false,
@@ -146,6 +166,7 @@ const DEFAULTS: Settings = {
     quality: 90,
     sort: "new",
   },
+  captions: { model: "", custom: [], language: "auto" },
   debug: { menuTriangle: false },
   mediaFolders: [],
   mediaImages: [],
@@ -173,6 +194,7 @@ export async function loadState() {
       ui: { ...DEFAULTS.ui, ...saved.ui },
       m3: { ...DEFAULTS.m3, ...saved.m3 },
       images: { ...DEFAULTS.images, ...saved.images },
+      captions: { ...DEFAULTS.captions, ...saved.captions },
       debug: { ...DEFAULTS.debug, ...saved.debug },
       updates: { ...DEFAULTS.updates, ...saved.updates },
     };
@@ -239,6 +261,8 @@ type SettingsHooks = {
   /** live accent changes need the canvas timeline to pick up the new colors */
   colorsChanged: () => void;
   checkUpdates: () => void;
+  /** this computer has an NVIDIA card, so the GPU speech engine is worth suggesting */
+  nvidia: boolean;
   /** every keyboard shortcut, with the keys already spelled out like "Ctrl Shift S" */
   shortcuts: () => { group: string; label: string; keys: string[] }[];
   section?: SectionId;
@@ -249,6 +273,7 @@ type SectionId =
   | "saving"
   | "history"
   | "images"
+  | "captions"
   | "storage"
   | "updates"
   | "shortcuts"
@@ -276,6 +301,7 @@ const SECTIONS: {
     group: "Preferences",
   },
   { id: "images", label: "Image editor", icon: ImageIcon, group: "Editors" },
+  { id: "captions", label: "Captions", icon: Captions, group: "Editors" },
   { id: "storage", label: "Storage", icon: HardDrive, group: "This computer" },
   { id: "updates", label: "Updates", icon: RefreshCw, group: "This computer" },
   { id: "debug", label: "Debug", icon: Bug, group: "Developer" },
@@ -883,6 +909,7 @@ export function openSettings(hooks: SettingsHooks) {
       ],
       updates: updates(),
       images: imagesView(),
+      captions: captionsView({ rerender: render, nvidia: hooks.nvidia }),
       shortcuts: shortcuts(),
       debug: debugView(),
     };

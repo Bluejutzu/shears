@@ -3,6 +3,7 @@ import { open } from "@tauri-apps/plugin-dialog";
 import { api } from "../shared/api";
 import { framePath, saveSettings, store } from "../shared/settings";
 import { basename, fmt, menu, stem, toast } from "../shared/ui";
+import { deleteCaptionAt } from "./captionsPanel";
 import { type Overlay, type Track } from "./edit";
 import { openExport } from "./exporter";
 import { rememberImages } from "./media";
@@ -83,6 +84,11 @@ export function split() {
 export function del() {
   const e = session?.edit;
   if (!e) return;
+  // with only the captions selected, the one under the playhead goes
+  if (e.selected.length === 1 && e.isSelected("captions")) {
+    deleteCaptionAt();
+    return;
+  }
   // a selected image or added audio file (without the video) gets deleted like a clip
   if (!e.isSelected("video") && removableIds().length) {
     deleteSelection();
@@ -247,6 +253,7 @@ export function selectAll() {
   if (!e) return;
   e.selected = [
     "video",
+    ...(e.captions ? ["captions"] : []),
     ...e.tracks.map(t => t.id),
     ...e.overlays.map(o => o.id),
   ];

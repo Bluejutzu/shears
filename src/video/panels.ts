@@ -13,6 +13,7 @@ import {
   progressBar,
   toast,
 } from "../shared/ui";
+import { captionsTick } from "./captionsPanel";
 import { scheduleProps } from "./editor";
 import { showClipInfo } from "./props";
 import { clamp, session, Session, tools } from "./state";
@@ -338,6 +339,8 @@ export function loop() {
     }
     s.engine.sync(s.edit.tracks);
     s.layer.tick(t);
+    s.caps.tick(t);
+    captionsTick(t, !v.paused);
     if (!v.paused) s.tl.follow(t);
     s.tl.render();
     const clock = fmt(t);

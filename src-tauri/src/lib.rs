@@ -1,3 +1,4 @@
+mod captions;
 mod ffmpeg;
 mod imgmeta;
 mod store;
@@ -89,6 +90,7 @@ pub fn run() {
         .plugin(tauri_plugin_process::init())
         .manage(ffmpeg::Jobs::default())
         .manage(store::Store::default())
+        .manage(captions::Downloads::default())
         .invoke_handler(tauri::generate_handler![
             initial_file,
             app_info,
@@ -129,6 +131,11 @@ pub fn run() {
             ffmpeg::cancel,
             ffmpeg::read_tags,
             ffmpeg::write_metadata,
+            captions::captions_status,
+            captions::captions_download,
+            captions::captions_cancel_download,
+            captions::captions_remove,
+            captions::captions_transcribe,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

@@ -11,11 +11,11 @@ use tauri::{AppHandle, Emitter, Manager, Runtime, State};
 
 #[derive(Default)]
 pub struct Jobs {
-    child: Mutex<Option<Child>>,
-    cancelled: AtomicBool,
+    pub(crate) child: Mutex<Option<Child>>,
+    pub(crate) cancelled: AtomicBool,
 }
 
-fn find_bin(name: &str) -> Option<PathBuf> {
+pub(crate) fn find_bin(name: &str) -> Option<PathBuf> {
     let file = format!("{name}{}", std::env::consts::EXE_SUFFIX);
     let mut dirs = Vec::new();
     if let Some(dir) = std::env::current_exe().ok().and_then(|p| p.parent().map(Path::to_path_buf)) {
@@ -38,7 +38,7 @@ fn bin(name: &'static str) -> Result<PathBuf, String> {
     cell.get_or_init(|| find_bin(name)).clone().ok_or_else(|| format!("{name} wasn't found. Install it with: winget install Gyan.FFmpeg"))
 }
 
-fn command(path: &Path) -> Command {
+pub(crate) fn command(path: &Path) -> Command {
     let mut c = Command::new(path);
     c.stdin(Stdio::null());
     #[cfg(windows)]
@@ -49,7 +49,7 @@ fn command(path: &Path) -> Command {
     c
 }
 
-async fn blocking<T, F>(f: F) -> Result<T, String>
+pub(crate) async fn blocking<T, F>(f: F) -> Result<T, String>
 where
     F: FnOnce() -> Result<T, String> + Send + 'static,
     T: Send + 'static,
@@ -65,11 +65,11 @@ fn secs(t: f64) -> String {
     format!("{t:.6}")
 }
 
-fn path_str(p: &Path) -> String {
+pub(crate) fn path_str(p: &Path) -> String {
     p.to_string_lossy().into_owned()
 }
 
-fn last_lines(stderr: &str) -> String {
+pub(crate) fn last_lines(stderr: &str) -> String {
     let lines: Vec<&str> = stderr.lines().filter(|l| !l.trim().is_empty()).collect();
     if lines.is_empty() {
         return "ffmpeg failed".into();
@@ -604,6 +604,22 @@ impl Frame {
     }
 }
 
+/// One still of the burned-in captions, drawn by the app at the output frame's size,
+/// shown for `dur` seconds of the exported video before the next one.
+#[derive(Deserialize, Clone)]
+pub struct CaptionFrame {
+    path: String,
+    dur: f64,
+}
+
+/// A caption for the subtitle track, in source timeline seconds.
+#[derive(Deserialize, Clone)]
+pub struct SubCue {
+    start: f64,
+    end: f64,
+    text: String,
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ExportJob {
@@ -630,6 +646,12 @@ pub struct ExportJob {
     frame: Option<Frame>,
     #[serde(default)]
     metadata: MetaEdit,
+    /// burned-in captions, back to back from the start of the export; only used when re-encoding
+    #[serde(default)]
+    captions: Vec<CaptionFrame>,
+    /// captions written into the file as a subtitle track you can turn on and off
+    #[serde(default)]
+    subtitles: Vec<SubCue>,
     /// the tag args, worked out once (it needs an ffprobe)
     #[serde(skip)]
     meta: OnceLock<(Vec<String>, bool)>,
@@ -1020,9 +1042,15 @@ fn same_file(a: &str, b: &str) -> bool {
     }
 }
 
-/// Saves a picture the app drew (a shape or text overlay) so the export can lay it on.
+/// Saves a picture the app drew (a shape, text or captions) so the export can lay it on.
+/// The bytes come as the raw request body and the file name in the x-name header.
 #[tauri::command]
-pub async fn write_temp(app: AppHandle, name: String, data: Vec<u8>) -> Result<String, String> {
+pub async fn write_temp(app: AppHandle, request: tauri::ipc::Request<'_>) -> Result<String, String> {
+    let tauri::ipc::InvokeBody::Raw(data) = request.body() else {
+        return Err("expected raw bytes".into());
+    };
+    let data = data.clone();
+    let name = request.headers().get("x-name").and_then(|v| v.to_str().ok()).ok_or("missing name")?.to_string();
     blocking(move || {
         let name = Path::new(&name).file_name().ok_or("Bad file name")?.to_owned();
         let dir = store::cache_dir(&app)?.join("layers");
@@ -1050,6 +1078,7 @@ pub async fn export(app: AppHandle, job: ExportJob) -> Result<u64, String> {
         let jobs = app.state::<Jobs>();
         jobs.cancelled.store(false, Ordering::SeqCst);
         let result = run_export(&app, &jobs, &job);
+        remove_caption_frames(&app, &job);
         if let Err(e) = result {
             let _ = std::fs::remove_file(&job.output);
             return Err(e);
@@ -1060,19 +1089,148 @@ pub async fn export(app: AppHandle, job: ExportJob) -> Result<u64, String> {
 }
 
 fn run_export<R: Runtime>(app: &AppHandle<R>, jobs: &Jobs, job: &ExportJob) -> Result<(), String> {
-    if job.copy {
+    let parts = if job.copy {
         let segs = snap_to_keyframes(&job.segments, &keyframes(&job.input)?);
-        export_copy(app, jobs, job, &segs)
+        export_copy(app, jobs, job, &segs)?
     } else {
-        export_encode(app, jobs, job, &job.segments)
+        export_encode(app, jobs, job, &job.segments)?;
+        job.segments.clone()
+    };
+    add_subtitles(app, jobs, job, &parts)
+}
+
+fn srt_time(t: f64) -> String {
+    let ms = (t.max(0.0) * 1000.0).round() as u64;
+    format!("{:02}:{:02}:{:02},{:03}", ms / 3_600_000, ms / 60_000 % 60, ms / 1000 % 60, ms % 1000)
+}
+
+/// The captions as an SRT file on the exported video's timeline. `parts` are the source
+/// ranges that really ended up in the file, back to back.
+fn srt_for(cues: &[SubCue], parts: &[[f64; 2]]) -> String {
+    let mut list = Vec::new();
+    let mut at = 0.0;
+    for p in parts {
+        for c in cues {
+            let (a, b) = (c.start.max(p[0]), c.end.min(p[1]));
+            if b > a + 0.01 && !c.text.trim().is_empty() {
+                list.push((at + a - p[0], at + b - p[0], c.text.trim()));
+            }
+        }
+        at += p[1] - p[0];
     }
+    list.sort_by(|a, b| a.0.total_cmp(&b.0));
+    list.iter().enumerate().map(|(i, (a, b, text))| format!("{}\n{} --> {}\n{text}\n\n", i + 1, srt_time(*a), srt_time(*b))).collect()
+}
+
+/// Muxes the captions into the finished file as a subtitle track (no re-encoding).
+fn add_subtitles<R: Runtime>(app: &AppHandle<R>, jobs: &Jobs, job: &ExportJob, parts: &[[f64; 2]]) -> Result<(), String> {
+    let ext = job.ext();
+    let codec = match ext.as_str() {
+        "mp4" | "mov" | "m4v" => "mov_text",
+        "mkv" => "srt",
+        "webm" => "webvtt",
+        _ => return Ok(()),
+    };
+    let srt = srt_for(&job.subtitles, parts);
+    if srt.is_empty() {
+        return Ok(());
+    }
+    let dir = store::cache_dir(app)?.join("layers");
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let subs = dir.join(format!("subs-{}.srt", std::process::id()));
+    std::fs::write(&subs, srt).map_err(|e| e.to_string())?;
+    let tmp = Path::new(&job.output).with_extension(format!("subs.{ext}"));
+    let mut a = strs(&["-i", &job.output, "-i", &path_str(&subs), "-map", "0", "-map", "1:0", "-c", "copy", "-c:s", codec]);
+    job.finish(&mut a);
+    a.push(path_str(&tmp));
+    let result = run(app, jobs, &a, total(parts), 1.0, 0.0).and_then(|_| std::fs::rename(&tmp, &job.output).map_err(|e| e.to_string()));
+    let _ = std::fs::remove_file(&subs);
+    if result.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    result
+}
+
+/// The caption stills as a list ffmpeg plays back to back, each for its own time.
+fn caption_list<R: Runtime>(app: &AppHandle<R>, frames: &[CaptionFrame]) -> Result<String, String> {
+    let quote = |p: &str| format!("file '{}'\n", p.replace('\\', "/").replace('\'', "'\\''"));
+    let mut list = String::from("ffconcat version 1.0\n");
+    for f in frames {
+        list.push_str(&quote(&f.path));
+        list.push_str(&format!("duration {:.6}\n", f.dur.max(0.001)));
+    }
+    // the last entry's duration only counts when another file follows it
+    if let Some(last) = frames.last() {
+        list.push_str(&quote(&last.path));
+    }
+    let path = store::cache_dir(app)?.join("layers").join(format!("caps-{}.ffconcat", std::process::id()));
+    std::fs::write(&path, list).map_err(|e| e.to_string())?;
+    Ok(path_str(&path))
+}
+
+/// The stills were only drawn for this export, so they go once it's done.
+fn remove_caption_frames<R: Runtime>(app: &AppHandle<R>, job: &ExportJob) {
+    let Ok(dir) = store::cache_dir(app).map(|d| d.join("layers")) else { return };
+    for f in &job.captions {
+        if Path::new(&f.path).starts_with(&dir) {
+            let _ = std::fs::remove_file(&f.path);
+        }
+    }
+    let _ = std::fs::remove_file(dir.join(format!("caps-{}.ffconcat", std::process::id())));
+}
+
+/// Pulls the speech out for transcribing: the given parts back to back, the tracks mixed
+/// down to 16 kHz mono wav like speech models want.
+pub(crate) fn speech_wav<R: Runtime>(
+    app: &AppHandle<R>,
+    jobs: &Jobs,
+    input: &str,
+    segments: &[[f64; 2]],
+    sources: Vec<AudioSource>,
+    out: &Path,
+    weight: f64,
+) -> Result<(), String> {
+    let job = ExportJob {
+        input: input.into(),
+        output: path_str(out),
+        segments: segments.to_vec(),
+        copy: false,
+        encoder: String::new(),
+        audio: "mix".into(),
+        sources,
+        height: None,
+        target_mb: None,
+        rotate: 0,
+        flip: false,
+        source_rotation: 0.0,
+        overlays: vec![],
+        frame: None,
+        metadata: MetaEdit::default(),
+        captions: vec![],
+        subtitles: vec![],
+        meta: OnceLock::new(),
+    };
+    let mut inputs = Inputs::default();
+    let mut graph = String::new();
+    let main: Vec<usize> = segments.iter().map(|s| inputs.seek(input, *s)).collect();
+    let audio = audio_graph(&job, segments, &main, &mut inputs, &mut graph);
+    if audio.first().is_none_or(|a| a.is_empty()) {
+        return Err("There's no audio to listen to. Unmute a track first.".into());
+    }
+    let joined: String = audio.iter().flatten().map(|l| format!("[{l}]")).collect();
+    graph
+        .push_str(&format!("{joined}concat=n={}:v=0:a=1,aresample=16000,aformat=sample_fmts=s16:channel_layouts=mono[oa]", segments.len()));
+    let mut a = inputs.args;
+    a.extend(strs(&["-filter_complex", &graph, "-map", "[oa]", "-c:a", "pcm_s16le", &path_str(out)]));
+    run(app, jobs, &a, total(segments), 0.0, weight)
 }
 
 fn total(segs: &[[f64; 2]]) -> f64 {
     segs.iter().map(|s| s[1] - s[0]).sum::<f64>().max(0.01)
 }
 
-fn export_copy<R: Runtime>(app: &AppHandle<R>, jobs: &Jobs, job: &ExportJob, parts: &[[f64; 3]]) -> Result<(), String> {
+/// Returns the source ranges each copied part really covers.
+fn export_copy<R: Runtime>(app: &AppHandle<R>, jobs: &Jobs, job: &ExportJob, parts: &[[f64; 3]]) -> Result<Vec<[f64; 2]>, String> {
     let segs: Vec<[f64; 2]> = parts.iter().map(|p| [p[0], p[2]]).collect();
     let total = total(&segs);
     let tracks = job.copyable_tracks();
@@ -1167,7 +1325,7 @@ fn export_copy<R: Runtime>(app: &AppHandle<R>, jobs: &Jobs, job: &ExportJob, par
     })();
 
     let _ = std::fs::remove_dir_all(&dir);
-    result
+    result.map(|_| actual)
 }
 
 fn export_encode<R: Runtime>(app: &AppHandle<R>, jobs: &Jobs, job: &ExportJob, segs: &[[f64; 2]]) -> Result<(), String> {
@@ -1195,9 +1353,17 @@ fn export_encode<R: Runtime>(app: &AppHandle<R>, jobs: &Jobs, job: &ExportJob, s
         .collect();
     let outs: String = (0..streams).map(|m| format!("[oa{m}]")).collect();
     graph.push_str(&format!("{joined}concat=n={}:v=1:a={streams}[v]{outs}", segs.len()));
+    // burned-in captions go on last, over the joined-up video, since they're on its timeline
+    let mut vout = "[v]";
+    if !job.captions.is_empty() {
+        let list = caption_list(app, &job.captions)?;
+        let input = inputs.add(strs(&["-f", "concat", "-safe", "0", "-i", &list]));
+        graph.push_str(&format!(";[{input}:v]format=rgba[caps];[v][caps]overlay=eof_action=pass:format=auto,format=yuv420p[vc]"));
+        vout = "[vc]";
+    }
 
     let mut args = inputs.args;
-    args.extend(strs(&["-filter_complex", &graph, "-map", "[v]"]));
+    args.extend(strs(&["-filter_complex", &graph, "-map", vout]));
     let audio_kbps = if job.target_mb.is_some() { 128.0 } else { 192.0 };
     for m in 0..streams {
         args.extend(strs(&["-map", &format!("[oa{m}]")]));
@@ -1235,6 +1401,15 @@ mod tests {
             width: streams.iter().find_map(|s| s["width"].as_u64()).unwrap_or(0),
             height: streams.iter().find_map(|s| s["height"].as_u64()).unwrap_or(0),
         }
+    }
+
+    #[test]
+    fn subtitles_follow_the_cuts() {
+        let cue = |start, end, text: &str| SubCue { start, end, text: text.into() };
+        let cues = [cue(1.0, 2.0, "first"), cue(9.0, 11.0, "across the cut"), cue(5.0, 6.0, "removed")];
+        // kept 0-4s and 10-14s
+        let srt = srt_for(&cues, &[[0.0, 4.0], [10.0, 14.0]]);
+        assert_eq!(srt, "1\n00:00:01,000 --> 00:00:02,000\nfirst\n\n2\n00:00:04,000 --> 00:00:05,000\nacross the cut\n\n");
     }
 
     fn src(track: u32, gain_db: f64) -> AudioSource {
@@ -1414,6 +1589,8 @@ mod tests {
                 overlays: c.overlays,
                 frame: c.frame.clone(),
                 metadata: c.metadata.clone(),
+                captions: vec![],
+                subtitles: vec![],
                 meta: OnceLock::new(),
             };
             let started = std::time::Instant::now();

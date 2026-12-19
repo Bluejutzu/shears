@@ -57,6 +57,34 @@ export type ExportJob = {
   }[];
   frame: ExportFrame | null;
   metadata: MetaEdit;
+  /** burned-in caption stills, back to back on the exported video's timeline */
+  captions: { path: string; dur: number }[];
+  /** captions for a subtitle track, in source seconds */
+  subtitles: { start: number; end: number; text: string }[];
+};
+
+export type CaptionStatus = {
+  /** "cpu", "cuda", "system" (whisper-cli found on PATH) or null */
+  engine: string | null;
+  models: string[];
+  dir: string;
+  canDownloadEngine: boolean;
+};
+
+export type TranscribeJob = {
+  input: string;
+  segments: [number, number][];
+  sources: AudioSource[];
+  /** a model id, or the path of a model file */
+  model: string;
+  language: string;
+  translate: boolean;
+  prompt: string;
+};
+
+export type Transcript = {
+  words: { w: string; s: number; e: number }[];
+  language: string;
 };
 
 /** A cropped or reshaped output frame, in pixels of the video after rotation. */
@@ -120,7 +148,7 @@ export const api = {
     invoke<string>("make_preview", { input, duration, transcode }),
   export: (job: ExportJob) => invoke<number>("export", { job }),
   writeTemp: (name: string, data: Uint8Array) =>
-    invoke<string>("write_temp", { name, data: Array.from(data) }),
+    invoke<string>("write_temp", data, { headers: { "x-name": name } }),
   cancel: () => invoke<void>("cancel"),
   initialFile: () => invoke<string | null>("initial_file"),
   appInfo: () => invoke<AppInfo>("app_info"),
@@ -168,6 +196,15 @@ export const api = {
     invoke<void>("image_tags_write", { path, edit }),
   copyFile: (from: string, to: string) =>
     invoke<void>("copy_file", { from, to }),
+  captionStatus: () => invoke<CaptionStatus>("captions_status"),
+  captionDownload: (kind: "engine" | "model", id: string) =>
+    invoke<void>("captions_download", { kind, id }),
+  captionCancelDownload: (kind: "engine" | "model", id: string) =>
+    invoke<void>("captions_cancel_download", { kind, id }),
+  captionRemove: (kind: "engine" | "model", id: string) =>
+    invoke<void>("captions_remove", { kind, id }),
+  transcribe: (job: TranscribeJob) =>
+    invoke<Transcript>("captions_transcribe", { job }),
   cacheSize: () => invoke<number>("cache_size"),
   clearCache: () => invoke<void>("clear_cache"),
 };

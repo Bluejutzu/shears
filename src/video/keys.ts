@@ -24,6 +24,11 @@ import {
   trimAfter,
   trimBefore,
 } from "./actions";
+import {
+  generateCaptions,
+  setSpeakerAt,
+  splitCaptionAt,
+} from "./captionsPanel";
 import { openSettingsAt, showSettings } from "./chrome";
 import { addAudioTrack, addImage, setCropping, toggleCrop } from "./editor";
 import { closeSession, openDialog } from "./home";
@@ -244,6 +249,27 @@ export const actions: Action[] = [
     run: toggleCollapseRemoved,
     editor: true,
   },
+  {
+    group: "Captions",
+    label: "Generate captions",
+    keys: ["ctrl+shift+c"],
+    run: generateCaptions,
+    editor: true,
+  },
+  {
+    group: "Captions",
+    label: "Speaker 1 to 9 for the caption at the playhead, 0 for nobody",
+    keys: ["1", "0"],
+    run: () => {},
+    editor: true,
+  },
+  {
+    group: "Captions",
+    label: "Split caption at playhead",
+    keys: ["shift+s"],
+    run: () => splitCaptionAt(),
+    editor: true,
+  },
   { group: "General", label: "Open video", keys: ["ctrl+o"], run: openDialog },
   {
     group: "General",
@@ -329,6 +355,9 @@ export const pairs: Record<string, () => void> = {
 for (const a of actions)
   for (const k of a.keys) keymap.set(k, pairs[k] ? { ...a, run: pairs[k] } : a);
 keymap.set("=", { ...keymap.get("+")!, run: pairs["="] });
+// the speaker keys share one row in the list
+for (let n = 0; n <= 9; n++)
+  keymap.set(String(n), { ...keymap.get("1")!, run: () => setSpeakerAt(n) });
 
 export function comboOf(e: KeyboardEvent) {
   const key = e.key === " " ? "space" : e.key.toLowerCase();

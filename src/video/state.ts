@@ -4,6 +4,7 @@ import { type IconNode } from "lucide";
 import { type Probe, type Tools } from "../shared/api";
 import { type Theme } from "../shared/themes";
 import { AudioEngine } from "./audio";
+import { CaptionLayer } from "./captions";
 import { type Crop, Edit } from "./edit";
 import { OverlayLayer } from "./overlays";
 import { Timeline } from "./timeline";
@@ -64,6 +65,7 @@ export type Session = {
   video: HTMLVideoElement;
   tl: Timeline;
   layer: OverlayLayer;
+  caps: CaptionLayer;
   engine: AudioEngine;
   peaks: Map<string, Uint8Array>;
   loading: Set<string>;

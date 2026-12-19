@@ -1,6 +1,16 @@
-import { Film, Image, Link2, Link2Off, Plus, Shapes, Type } from "lucide";
+import {
+  Captions,
+  Film,
+  Image,
+  Link2,
+  Link2Off,
+  Plus,
+  Shapes,
+  Type,
+} from "lucide";
 
 import { dbToGain, fmt, fmtDb, h, icon } from "../shared/ui";
+import { type CapWord, cueAt, cuesOf, retimeCue } from "./captions";
 import type { Edit, Overlay, Track } from "./edit";
 
 const PAD = 14;
@@ -10,6 +20,7 @@ const VIDEO_H = 54;
 const AUDIO_H = 46;
 const LANE_GAP = 4;
 const OVER_H = 34; // image overlay lanes, stacked above the video
+const CAP_H = 30; // the captions lane, on top of everything
 const SEP = 12; // space for the line between the video and the audio tracks
 const ADD_ROW = 30; // room for the "+ Audio track" button under the last track
 const BOTTOM = 26; // minimap strip
@@ -25,6 +36,7 @@ const C = {
   clip: "#3a3935",
   audioClip: "#343935",
   imageClip: "#37364a",
+  capClip: "#46444f",
   clipOff: "#2a2927",
   lane: "rgba(245,244,239,0.025)",
   border: "rgba(222,220,209,0.13)",
@@ -61,7 +73,8 @@ export function loadTimelineColors() {
 type Lane =
   | { kind: "video"; y: number; h: number }
   | { kind: "audio"; y: number; h: number; track: Track }
-  | { kind: "image"; y: number; h: number; overlay: Overlay };
+  | { kind: "image"; y: number; h: number; overlay: Overlay }
+  | { kind: "captions"; y: number; h: number };
 
 type Drag =
   | { kind: "scrub" }
@@ -71,13 +84,24 @@ type Drag =
   | { kind: "gain"; id: string; y: number; from: number }
   | { kind: "move"; id: string; grab: number; from: number }
   | { kind: "trim"; id: string; edge: "start" | "end"; from: [number, number] }
+  | {
+      kind: "cue";
+      i: number;
+      j: number;
+      edge: "start" | "end";
+      from: [number, number];
+      /** the words before the drag, and how far the caption can go each way */
+      words: CapWord[];
+      min: number;
+      max: number;
+    }
   | { kind: "vscroll"; grab: number; from: number }
   | null;
 
 /** What a right-click landed on. `t` is the source time under the mouse. */
 export type Target = {
   t: number;
-  area: "ruler" | "video" | "audio" | "image" | "empty";
+  area: "ruler" | "video" | "audio" | "image" | "captions" | "empty";
   /** track or overlay id */
   id?: string;
   /** on an added file or image itself, not the empty lane around it */
@@ -110,8 +134,8 @@ type Reorder = {
 const dbNorm = (db: number) =>
   (Math.min(Math.max(db, DB_MIN), DB_MAX) - DB_MIN) / (DB_MAX - DB_MIN);
 const laneId = (lane: Lane) =>
-  lane.kind === "video"
-    ? "video"
+  lane.kind === "video" || lane.kind === "captions"
+    ? lane.kind
     : lane.kind === "image"
       ? lane.overlay.id
       : lane.track.id;
@@ -216,9 +240,19 @@ export class Timeline {
 
   // ---- layout: image lanes on top (the last overlay highest), then V1, the separator, then audio
 
-  /** Top of the video lane, pushed down by the image lanes above it. */
+  /** Top of the video lane, pushed down by the captions and image lanes above it. */
   private get videoY() {
-    return TRACK_TOP + this.edit.overlays.length * (OVER_H + LANE_GAP);
+    return (
+      TRACK_TOP +
+      (this.edit.captions ? CAP_H + LANE_GAP : 0) +
+      this.edit.overlays.length * (OVER_H + LANE_GAP)
+    );
+  }
+
+  private capLanes(): Lane[] {
+    return this.edit.captions
+      ? [{ kind: "captions", y: TRACK_TOP, h: CAP_H }]
+      : [];
   }
 
   private get videoBottom() {
@@ -251,6 +285,7 @@ export class Timeline {
   /** Lanes in their real order and on-screen position, used for clicking and dragging. */
   private lanes(): Lane[] {
     return [
+      ...this.capLanes(),
       ...this.imageLanes(),
       { kind: "video", y: this.videoY, h: VIDEO_H },
       ...this.edit.tracks.map((track, i) => ({
@@ -307,6 +342,7 @@ export class Timeline {
   /** Lanes as drawn, easing toward their slots so reordering moves smoothly. */
   private shownLanes(): Lane[] {
     const lanes: Lane[] = [
+      ...this.capLanes(),
       ...this.imageLanes(),
       { kind: "video", y: this.videoY, h: VIDEO_H },
     ];
@@ -377,6 +413,12 @@ export class Timeline {
         icon(Film, 14),
         h("span", { class: "tl-name" }, "Video"),
       ];
+    if (id === "captions")
+      return [
+        h("span", { class: "tl-tag" }, "CC"),
+        icon(Captions, 14),
+        h("span", { class: "tl-name" }, "Captions"),
+      ];
     const o = e.overlay(id);
     if (o)
       return [
@@ -436,6 +478,7 @@ export class Timeline {
     const e = this.edit;
     const want = new Set([
       "video",
+      ...(e.captions ? ["captions"] : []),
       ...e.tracks.map(t => t.id),
       ...e.overlays.map(o => o.id),
     ]);
@@ -456,7 +499,7 @@ export class Timeline {
         if (t) this.audioInner.prepend(el);
         else this.headers.prepend(el);
       }
-      el.className = `tl-head${t ? " audio" : e.overlay(id) ? " image" : ""}${e.isSelected(id) ? " selected" : ""}${t?.muted ? " muted" : ""}${this.reorder?.moved && this.reorder.id === id ? " dragging" : ""}`;
+      el.className = `tl-head${t ? " audio" : e.overlay(id) ? " image" : id === "captions" ? " captions" : ""}${e.isSelected(id) ? " selected" : ""}${t?.muted ? " muted" : ""}${this.reorder?.moved && this.reorder.id === id ? " dragging" : ""}`;
       el.style.height = `${hgt}px`;
       el.replaceChildren(...this.headerContent(id, n));
       if (fresh) {
@@ -468,6 +511,7 @@ export class Timeline {
         el.style.transform = `translateY(${y}px)`;
       }
     };
+    if (e.captions) place("captions", TRACK_TOP, CAP_H, 0);
     e.overlays.forEach((o, i) => place(o.id, this.overY(i), OVER_H, i + 2));
     place("video", this.videoY, VIDEO_H, 1);
     this.ordered().forEach((t, i) =>
@@ -487,12 +531,16 @@ export class Timeline {
       ev.preventDefault();
       if (!this.edit.isSelected(id)) this.select(id, false);
       const area =
-        id === "video" ? "video" : this.edit.overlay(id) ? "image" : "audio";
+        id === "video" || id === "captions"
+          ? id
+          : this.edit.overlay(id)
+            ? "image"
+            : "audio";
       this.hooks.menu(
         {
           t: this.hooks.time(),
           area,
-          id: id === "video" ? undefined : id,
+          id: id === "video" || id === "captions" ? undefined : id,
           header: true,
         },
         ev
@@ -730,6 +778,7 @@ export class Timeline {
     const audio = lanes.filter(l => l.kind === "audio");
     for (const lane of video)
       if (lane.kind === "image") this.drawImageLane(lane);
+      else if (lane.kind === "captions") this.drawCaptionLane(lane, time);
       else this.drawLane(lane);
     this.drawSelection(video);
 
@@ -972,6 +1021,65 @@ export class Timeline {
     ctx.stroke();
   }
 
+  /** Each caption as a block with its text, in its speaker's color. */
+  private drawCaptionLane(
+    lane: Extract<Lane, { kind: "captions" }>,
+    time: number
+  ) {
+    const { ctx } = this;
+    const c = this.edit.captions;
+    if (!c) return;
+    ctx.fillStyle = C.lane;
+    ctx.beginPath();
+    ctx.roundRect(PAD - 4, lane.y, this.x(this.dur) - PAD + 8, lane.h, 7);
+    ctx.fill();
+    const cues = cuesOf(c);
+    const now = cueAt(cues, time);
+    const selected = this.edit.isSelected("captions");
+    const colors = new Map(c.speakers.map(s => [s.id, s.color]));
+    cues.forEach((cue, k) => {
+      const x0 = this.x(cue.start);
+      const x1 = Math.max(this.x(cue.end), x0 + 3);
+      if (x1 < 0 || x0 > this.w) return;
+      const w = Math.max(2, x1 - x0 - 1);
+      ctx.save();
+      ctx.beginPath();
+      ctx.roundRect(x0, lane.y + 2, w, lane.h - 4, 4);
+      ctx.clip();
+      ctx.fillStyle = C.capClip;
+      ctx.fillRect(x0, lane.y, w, lane.h);
+      const tint = colors.get(cue.sp);
+      if (tint) {
+        ctx.globalAlpha = 0.45;
+        ctx.fillStyle = tint;
+        ctx.fillRect(x0, lane.y, w, lane.h);
+        ctx.globalAlpha = 1;
+      }
+      if (w > 18) {
+        ctx.fillStyle = C.pillText;
+        ctx.fillText(cue.text, Math.max(x0, 0) + 5, lane.y + lane.h / 2);
+      }
+      ctx.restore();
+      if (k === now || selected) {
+        ctx.beginPath();
+        ctx.roundRect(x0 + 0.5, lane.y + 2.5, w - 1, lane.h - 5, 4);
+        ctx.strokeStyle = k === now ? C.selected : C.border;
+        ctx.lineWidth = k === now && selected ? 1.5 : 1;
+        ctx.stroke();
+      }
+    });
+    // removed parts don't make it into the export
+    ctx.fillStyle = C.dim;
+    for (const s of this.edit.segs)
+      if (!s.on)
+        ctx.fillRect(
+          this.x(s.start),
+          lane.y,
+          this.x(s.end) - this.x(s.start),
+          lane.h
+        );
+  }
+
   private drawThumbs(x0: number, x1: number, y: number, hgt: number) {
     if (!this.thumbs.length) return;
     const tw = hgt * this.aspect;
@@ -1090,7 +1198,11 @@ export class Timeline {
     // a selected removed part gets a softer outline so it doesn't outshine what's kept
     ctx.globalAlpha = s.on ? 1 : 0.4;
     for (const lane of lanes) {
-      if (lane.kind === "image" || !this.edit.isSelected(laneId(lane)))
+      if (
+        lane.kind === "image" ||
+        lane.kind === "captions" ||
+        !this.edit.isSelected(laneId(lane))
+      )
         continue;
       let [x0, x1] = this.segSpan(i);
       if (lane.kind === "audio" && lane.track.kind === "file") {
@@ -1242,6 +1354,35 @@ export class Timeline {
       return { kind: "mark", which: "out" };
     if (y < TRACK_TOP) return null;
     const lane = this.laneAt(y);
+    if (lane?.kind === "captions") {
+      // grab a caption's edge to retime it; anywhere else just seeks
+      const c = e.captions;
+      if (!c) return null;
+      const cues = cuesOf(c);
+      let best: Drag = null;
+      let bestD = HIT + 1;
+      cues.forEach((cue, k) => {
+        for (const edge of ["start", "end"] as const) {
+          const d = Math.abs(
+            x - this.x(edge === "start" ? cue.start : cue.end)
+          );
+          if (d < bestD) {
+            bestD = d;
+            best = {
+              kind: "cue",
+              i: cue.i,
+              j: cue.j,
+              edge,
+              from: [cue.start, cue.end],
+              words: c.words,
+              min: cues[k - 1]?.end ?? 0,
+              max: cues[k + 1]?.start ?? this.dur,
+            };
+          }
+        }
+      });
+      return best;
+    }
     if (lane?.kind === "image") {
       const o = lane.overlay;
       const [a, b] = this.imageSpan(o);
@@ -1338,6 +1479,8 @@ export class Timeline {
           this.hooks.linkedSelection(),
           e.ctrlKey || e.metaKey
         );
+      else if (hit.kind === "cue")
+        this.edit.selectLane("captions", false, e.ctrlKey || e.metaKey);
       this.hooks.changed();
       return;
     }
@@ -1368,7 +1511,7 @@ export class Timeline {
           ? "ns-resize"
           : hit?.kind === "move"
             ? "grab"
-            : hit?.kind === "trim"
+            : hit?.kind === "trim" || hit?.kind === "cue"
               ? "ew-resize"
               : hit
                 ? "col-resize"
@@ -1424,6 +1567,19 @@ export class Timeline {
       o.start = Math.round(o.start * 1000) / 1000;
       o.duration = Math.round(o.duration * 1000) / 1000;
       e2.onChange();
+    } else if (d.kind === "cue") {
+      if (!e2.captions) return;
+      const at = e.shiftKey ? t : this.snap(t);
+      const [a, b] = d.from;
+      const to: [number, number] =
+        d.edge === "start"
+          ? [Math.min(Math.max(at, d.min), b - 0.1), b]
+          : [a, Math.max(Math.min(at, d.max), a + 0.1)];
+      e2.captions = {
+        ...e2.captions,
+        words: retimeCue(d.words, d.i, d.j, d.from, to),
+      };
+      e2.onChange();
     } else if (d.kind === "mini") {
       const tm = ((x - PAD) / (this.w - PAD * 2)) * this.dur;
       if (this.fitted) this.hooks.seek(this.clampT(tm));
@@ -1463,6 +1619,8 @@ export class Timeline {
     } else if (lane.kind === "audio" && lane.track.kind === "file") {
       const [a, b] = this.fileSpan(lane.track);
       onClip = x >= a && x <= b;
+    } else if (lane.kind === "captions" && this.edit.captions) {
+      onClip = cueAt(cuesOf(this.edit.captions), t) >= 0;
     }
     // like Resolve: right-clicking something selects it, unless it's already part of the selection
     if (onClip && lane.kind !== "image") this.edit.sel = this.edit.indexAt(t);
@@ -1473,7 +1631,7 @@ export class Timeline {
       {
         t,
         area: lane.kind,
-        id: lane.kind === "video" ? undefined : id,
+        id: lane.kind === "video" || lane.kind === "captions" ? undefined : id,
         onClip,
       },
       e

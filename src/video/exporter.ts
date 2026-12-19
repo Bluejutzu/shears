@@ -31,6 +31,7 @@ import {
   segmented,
   toast,
 } from "../shared/ui";
+import { captionFrames, cuesOf } from "./captions";
 import { frameLayout, reframed, type Edit, type Look } from "./edit";
 import { kindOf, rasterize } from "./overlays";
 
@@ -201,16 +202,27 @@ export async function openExport(opts: {
       (kindOf(o) !== "text" || !!o.text?.trim())
   );
   const reshaped = reframed(edit.look);
+  const caps = edit.captions;
+  const hasCaps =
+    !!caps &&
+    cuesOf(caps).some(c => segments.some(([a, b]) => c.start < b && c.end > a));
+  const burn = () =>
+    hasCaps && (s.captions === "burn" || s.captions === "both");
   // fast copy can't change the picture
-  const mustEncode = overlays.length > 0 || reshaped;
-  if (mustEncode) s.copy = false;
-  const encodeWhy = [
-    overlays.length &&
-      (overlays.length === 1 ? "the overlay" : `${overlays.length} overlays`),
-    reshaped && "the crop or frame shape",
-  ].filter(Boolean) as string[];
-  const why = encodeWhy.join(" and ");
-  const encodeHint = `${why[0]?.toUpperCase()}${why.slice(1)} ${encodeWhy.length > 1 || overlays.length > 1 ? "need" : "needs"} the video re-encoded (fast copy can't change pixels).`;
+  const mustEncode = () => overlays.length > 0 || reshaped || burn();
+  // the remembered mode, before captions or overlays forced a re-encode
+  const wantCopy = s.copy;
+  if (mustEncode()) s.copy = false;
+  const encodeHint = () => {
+    const why = [
+      overlays.length &&
+        (overlays.length === 1 ? "the overlay" : `${overlays.length} overlays`),
+      reshaped && "the crop or frame shape",
+      burn() && "burning in captions",
+    ].filter(Boolean) as string[];
+    const text = why.join(" and ");
+    return `${text[0]?.toUpperCase()}${text.slice(1)} ${why.length > 1 || overlays.length > 1 ? "need" : "needs"} the video re-encoded (fast copy can't change pixels).`;
+  };
 
   /** The overlays as the backend takes them, with shapes and text drawn into PNGs first. */
   const overlayJobs = (W: number, H: number) =>
@@ -285,8 +297,11 @@ export async function openExport(opts: {
   });
 
   const set = async (patch: Partial<ExportPrefs>) => {
-    const modeChanged = patch.copy !== undefined && patch.copy !== s.copy;
+    const before = s.copy;
     Object.assign(s, patch);
+    // burning captions in needs a re-encode; turning that off gives fast copy back
+    if (patch.captions !== undefined) s.copy = mustEncode() ? false : wantCopy;
+    const modeChanged = s.copy !== before;
     if (modeChanged && !customOutput) output = await defaultOutput();
     render();
   };
@@ -317,6 +332,21 @@ export async function openExport(opts: {
         "The video is still copied as-is; only the audio gets re-encoded."
       );
     return bits.join(" ") || undefined;
+  }
+
+  function captionHint() {
+    const track = s.captions === "track" || s.captions === "both";
+    const e = ext(output);
+    const soft = ["mp4", "mov", "m4v", "mkv", "webm"].includes(e);
+    if (track && !soft)
+      return `${e.toUpperCase()} files can't hold a subtitle track, so it's left out. Save as MP4 or MKV for one.`;
+    if (s.captions === "burn")
+      return "Drawn into the picture with your style and animations, so they show everywhere.";
+    if (s.captions === "track")
+      return "Plain text people can turn on and off in their player. No styling.";
+    if (s.captions === "both")
+      return "Drawn into the picture, plus a plain subtitle track.";
+    return undefined;
   }
 
   function render() {
@@ -389,7 +419,7 @@ export async function openExport(opts: {
           "Mode",
           segmented(
             [
-              ...(mustEncode
+              ...(mustEncode()
                 ? []
                 : [{ label: "Fast · lossless", value: true }]),
               { label: "Re-encode", value: false },
@@ -397,8 +427,8 @@ export async function openExport(opts: {
             s.copy,
             copy => set({ copy })
           ),
-          mustEncode
-            ? encodeHint
+          mustEncode()
+            ? encodeHint()
             : s.copy
               ? "Copies the original video, so it's near-instant. Cuts move back to the closest keyframe, so they can start a little early."
               : "Frame-accurate cuts, rotation baked in, and size/resolution options. Takes a bit longer."
@@ -466,6 +496,21 @@ export async function openExport(opts: {
             "Audio",
             segmented(audioOptions, s.audio, audio => set({ audio })),
             audioHint()
+          ),
+        hasCaps &&
+          row(
+            "Captions",
+            segmented<ExportPrefs["captions"]>(
+              [
+                { label: "Burn in", value: "burn" },
+                { label: "Subtitle track", value: "track" },
+                { label: "Both", value: "both" },
+                { label: "Leave out", value: "none" },
+              ],
+              s.captions,
+              captions => set({ captions })
+            ),
+            captionHint()
           )
       ),
       h(
@@ -538,7 +583,8 @@ export async function openExport(opts: {
     // don't let a forced re-encode (for images) change the remembered mode
     store.settings.export = {
       ...s,
-      copy: mustEncode ? store.settings.export.copy : s.copy,
+      copy: mustEncode() ? store.settings.export.copy : s.copy,
+      captions: hasCaps ? s.captions : store.settings.export.captions,
     };
     saveSettings();
     const started = performance.now();
@@ -557,6 +603,9 @@ export async function openExport(opts: {
       `0:00 / ${fmt(outDur, false)}`
     );
     const strip = h("canvas", { class: "export-strip" }) as HTMLCanvasElement;
+    const headline = h("span", {}, `Exporting ${basename(output)}`);
+    // drawing captions happens here, before ffmpeg starts, so cancel has to stop it too
+    let stopped = false;
     // Material 3's wavy bar; in Shears the filmstrip filling up shows progress instead
     const wavy = progressBar({ flat: false });
     const stat = (label: string) => {
@@ -585,12 +634,7 @@ export async function openExport(opts: {
       h(
         "div",
         { class: "export-progress" },
-        h(
-          "div",
-          { class: "progress-head" },
-          h("span", {}, `Exporting ${basename(output)}`),
-          pct
-        ),
+        h("div", { class: "progress-head" }, headline, pct),
         wavy.el,
         h(
           "div",
@@ -624,7 +668,13 @@ export async function openExport(opts: {
         { class: "modal-foot" },
         h(
           "button",
-          { class: "btn btn-secondary", onclick: () => api.cancel() },
+          {
+            class: "btn btn-secondary",
+            onclick: () => {
+              stopped = true;
+              api.cancel();
+            },
+          },
           "Cancel"
         )
       )
@@ -662,6 +712,23 @@ export async function openExport(opts: {
     try {
       const out = outputFrame(probe, edit.look, s.copy ? null : s.height);
       const layers = s.copy ? [] : await overlayJobs(out.w, out.h);
+      const track =
+        hasCaps && (s.captions === "track" || s.captions === "both");
+      let captions: { path: string; dur: number }[] = [];
+      if (caps && burn() && !s.copy) {
+        headline.textContent = "Drawing captions";
+        captions = await captionFrames(caps, segments, out.w, out.h, {
+          fps,
+          progress: p => {
+            pct.textContent = `${Math.round(p * 100)}%`;
+            wavy.set(p);
+          },
+          alive: () => body.isConnected && !stopped,
+        });
+        headline.textContent = `Exporting ${basename(output)}`;
+        wavy.set(0);
+      }
+      const upper = caps?.style.caps;
       const size = await api.export({
         input: path,
         output,
@@ -678,6 +745,15 @@ export async function openExport(opts: {
         overlays: layers,
         frame: s.copy ? null : out.frame,
         metadata: edit.metaEdit(),
+        captions,
+        subtitles:
+          caps && track
+            ? cuesOf(caps).map(c => ({
+                start: c.start,
+                end: c.end,
+                text: upper ? c.text.toLocaleUpperCase() : c.text,
+              }))
+            : [],
       });
       const secs = (performance.now() - started) / 1000;
       phase = "done";
@@ -726,7 +802,7 @@ export async function openExport(opts: {
         )
       );
     } catch (err) {
-      const msg = String(err);
+      const msg = err instanceof Error ? err.message : String(err);
       if (msg === "Cancelled") {
         if (body.isConnected) close();
         return;

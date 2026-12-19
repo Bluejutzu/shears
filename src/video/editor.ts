@@ -57,6 +57,7 @@ import {
   trimBefore,
 } from "./actions";
 import { AudioEngine } from "./audio";
+import { CaptionLayer } from "./captions";
 import { iconBtn, renderSidebar, setTitle, toolBtn } from "./chrome";
 import {
   defaultLook,
@@ -334,6 +335,7 @@ export function applyLook(s: Session) {
     Math.abs(L.w - L.vw) > 1 || Math.abs(L.h - L.vh) > 1
   );
   s.layer.place(left, top, L.w * k, L.h * k);
+  s.caps.place(L.w * k, L.h * k);
   st.classList.toggle("cropping", cropping);
   if (cropping) {
     px(s.videoCrop.el, left, top, L.w * k, L.h * k);
@@ -480,6 +482,12 @@ export function buildEditor(path: string, probe: Probe, saved: Doc | null) {
     },
     id => session?.edit === edit && setCropping(session, id)
   );
+  const caps = new CaptionLayer(edit, () => {
+    if (edit.selected.join() === "captions") return;
+    edit.selected = ["captions"];
+    edit.onChange();
+  });
+  layer.el.append(caps.canvas, caps.hit);
   const videoCrop = cropBox({
     get: () => edit.look.crop,
     toLocal: (dx, dy) => [
@@ -847,6 +855,7 @@ export function buildEditor(path: string, probe: Probe, saved: Doc | null) {
     video,
     tl,
     layer,
+    caps,
     engine,
     peaks,
     loading: new Set(),
@@ -886,6 +895,7 @@ export function buildEditor(path: string, probe: Probe, saved: Doc | null) {
     engine.applyGains(edit.tracks);
     applyLook(s);
     layer.update(video.currentTime);
+    caps.invalidate();
     scheduleProps(s);
     scheduleEditSave(s);
   };

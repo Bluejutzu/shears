@@ -1,4 +1,5 @@
 import type { MetaEdit } from "../shared/api";
+import type { Captions } from "./captions";
 
 export type Seg = { start: number; end: number; on: boolean };
 
@@ -150,6 +151,7 @@ export type Doc = {
   /** bottom to top */
   overlays: Overlay[];
   meta?: Meta;
+  captions?: Captions | null;
 };
 
 const EPS = 1e-6;
@@ -163,8 +165,9 @@ export class Edit {
   look: Look = defaultLook();
   overlays: Overlay[] = [];
   meta: Meta = { tags: {}, strip: false };
+  captions: Captions | null = null;
   sel = -1;
-  /** selected lanes: track ids and/or "video" */
+  /** selected lanes: track ids, overlay ids, "video" and/or "captions" */
   selected: string[] = [];
   onChange = () => {};
   private past: Doc[] = [];
@@ -189,6 +192,12 @@ export class Edit {
         crop: o.crop && { ...o.crop },
       })),
       meta: { tags: { ...this.meta.tags }, strip: this.meta.strip },
+      // the words list is never changed in place, so it can be shared
+      captions: this.captions && {
+        ...this.captions,
+        style: { ...this.captions.style },
+        speakers: this.captions.speakers.map(s => ({ ...s })),
+      },
     };
   }
 
@@ -202,9 +211,21 @@ export class Edit {
     // edits saved before overlays existed don't have them
     this.overlays = d.overlays ?? [];
     this.meta = d.meta ?? { tags: {}, strip: false };
+    // copied so live edits never touch a saved undo step
+    this.captions = d.captions
+      ? {
+          ...d.captions,
+          style: { ...d.captions.style },
+          speakers: d.captions.speakers.map(s => ({ ...s })),
+        }
+      : null;
     this.sel = Math.min(this.sel, this.segs.length - 1);
     this.selected = this.selected.filter(
-      id => id === "video" || !!this.track(id) || !!this.overlay(id)
+      id =>
+        id === "video" ||
+        (id === "captions" && !!this.captions) ||
+        !!this.track(id) ||
+        !!this.overlay(id)
     );
   }
 
@@ -265,6 +286,7 @@ export class Edit {
       !this.look.flip &&
       !reframed(this.look) &&
       !this.overlays.length &&
+      !this.captions &&
       !this.meta.strip &&
       !Object.keys(this.meta.tags).length &&
       this.tracks.every(
@@ -571,6 +593,26 @@ export class Edit {
       const had = Object.keys(this.meta.tags).length > 0;
       this.meta = { ...this.meta, tags: {} };
       return had;
+    });
+  }
+
+  // ---- captions
+
+  setCaptions(c: Captions | null) {
+    return this.change(() => {
+      if (c === this.captions) return false;
+      this.captions = c;
+      if (!c) this.selected = this.selected.filter(id => id !== "captions");
+      return true;
+    });
+  }
+
+  /** Change the captions in one undo step: new words, style or speakers. */
+  updateCaptions(patch: Partial<Captions>) {
+    return this.change(() => {
+      if (!this.captions) return false;
+      this.captions = { ...this.captions, ...patch };
+      return true;
     });
   }
 

@@ -1,5 +1,6 @@
 import {
   AudioLines,
+  Captions,
   Crop as CropIcon,
   Film,
   FolderOpen,
@@ -29,6 +30,7 @@ import {
   segmented,
   toggle,
 } from "../shared/ui";
+import { captionsTab } from "./captionsPanel";
 import {
   ASPECTS,
   frameLayout,
@@ -57,9 +59,11 @@ type Ctx = {
   showMetadata: () => void;
 };
 
-export type InspectorTab = "video" | "image" | "audio";
+export type InspectorTab = "video" | "image" | "audio" | "captions";
 type Tab = InspectorTab;
 let activeTab: Tab = "video";
+// what was selected last time, to follow the selection onto (and off) the captions tab
+let lastSel = "";
 
 /** Switch tabs from outside, like "Show in Inspector" in a right-click menu. */
 export function setInspectorTab(tab: Tab) {
@@ -208,7 +212,7 @@ function trackCard(t: Track, n: number, e: Edit) {
 }
 
 /** A slider with a number box. Shown as value * k (so 0.5 can read as 50%). */
-function sliderRow(
+export function sliderRow(
   e: Edit,
   label: string,
   value: number,
@@ -255,7 +259,7 @@ function sliderRow(
 }
 
 /** Saves an undo step on the first change of a live edit (typing, picking a color). */
-function once(e: Edit) {
+export function once(e: Edit) {
   let done = false;
   return () => {
     if (!done) e.checkpoint();
@@ -273,7 +277,7 @@ const SWATCHES = [
 ];
 
 /** A few quick colors and a picker. `none` adds an off swatch (for text boxes). */
-function colorRow(
+export function colorRow(
   e: Edit,
   label: string,
   value: string | null,
@@ -634,11 +638,22 @@ export function renderProps(el: HTMLElement, ctx: Ctx) {
     video: e.isSelected("video"),
     image: selImages.length > 0,
     audio: selAudio.length > 0,
+    // always there, so captions can be made from here
+    captions: true,
   };
+  const sel = e.selected.join();
+  if (sel !== lastSel) {
+    if (e.isSelected("captions")) activeTab = "captions";
+    else if (activeTab === "captions" && e.selected.length)
+      activeTab =
+        (["video", "image", "audio"] as Tab[]).find(t => has[t]) ?? "video";
+    lastSel = sel;
+  }
   if (!has[activeTab])
     activeTab =
       (["video", "image", "audio"] as Tab[]).find(t => has[t]) ?? "video";
-  const nothing = !has.video && !has.image && !has.audio;
+  const nothing =
+    !has.video && !has.image && !has.audio && activeTab !== "captions";
   const sideways = (deg: number) =>
     Math.abs((((deg % 180) + 180) % 180) - 90) < 1;
   let videoAspect = ctx.probe.height
@@ -885,7 +900,8 @@ export function renderProps(el: HTMLElement, ctx: Ctx) {
       { class: "insp-tabs" },
       tab("video", Film, "Video"),
       tab("image", Layers, "Overlay"),
-      tab("audio", AudioLines, "Audio")
+      tab("audio", AudioLines, "Audio"),
+      tab("captions", Captions, "Captions")
     ),
     ...(nothing
       ? [
@@ -913,7 +929,9 @@ export function renderProps(el: HTMLElement, ctx: Ctx) {
         ? videoTab()
         : activeTab === "image"
           ? imageTab()
-          : audioTab())
+          : activeTab === "captions"
+            ? captionsTab(e)
+            : audioTab())
   );
   el.scrollTop = scroll;
   animateMoves(el, before);
