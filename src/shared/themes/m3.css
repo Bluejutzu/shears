@@ -1270,3 +1270,85 @@ kbd {
 .wavy + .progress {
   display: none;
 }
+
+/* ---------- page notch, library button, library window ---------- */
+
+.pb-shape {
+  border: 0;
+  background: color-mix(in srgb, var(--md-container-high) 92%, transparent);
+  backdrop-filter: var(--md-frost);
+}
+
+.pagebar.open .pb-shape {
+  border-radius: var(--md-shape-xl) var(--md-shape-xl) 0 0;
+  box-shadow: var(--md-elev-3);
+}
+
+.pb-ind {
+  border-radius: var(--md-shape-full);
+  background: var(--md-secondary-container);
+}
+
+.page-tab {
+  border-radius: 18px;
+}
+
+.page-tab.active {
+  color: var(--md-on-secondary-container);
+}
+
+.page-tab.active .icon {
+  color: var(--md-on-secondary-container);
+}
+
+/* the tonal partner of the "Open video" FAB */
+.nav-item.lib-open {
+  width: 56px;
+  height: 56px;
+  border-radius: var(--md-shape-l);
+  background-color: var(--md-secondary-container);
+  color: var(--md-on-secondary-container);
+}
+
+.nav-item.lib-open .icon {
+  color: var(--md-on-secondary-container);
+}
+
+.nav-item.lib-open:hover {
+  border-radius: var(--md-shape-xl);
+  background-color: var(--md-secondary-container);
+}
+
+.media-more {
+  border-radius: var(--md-shape-l);
+}
+
+.tpl-shelf {
+  margin: 0 12px 4px;
+  border-top-color: var(--md-outline-variant);
+}
+
+.lib-card {
+  border-radius: var(--md-shape-l);
+}
+
+.lib-card .media-thumb {
+  border-radius: var(--md-shape-m);
+}
+
+.lib-badge {
+  background: var(--md-primary);
+  color: var(--md-on-primary);
+}
+
+.lib-ghost {
+  border: 0;
+  border-radius: var(--md-shape-l);
+  background: var(--md-container-highest);
+  box-shadow: var(--md-elev-3);
+}
+
+.lib-dragging [data-drop].drop-over {
+  background-color: var(--md-primary-container);
+  color: var(--md-on-primary-container);
+}

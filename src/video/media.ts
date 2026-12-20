@@ -1,49 +1,78 @@
 import { open } from "@tauri-apps/plugin-dialog";
 import {
+  ArrowRight,
   ChevronRight,
   Copy,
   Ellipsis,
   FileMusic,
   Film,
   Folder,
+  FolderInput,
   FolderOpen,
   FolderPlus,
   Image as ImageIcon,
   ImagePlus,
+  Pencil,
   Play,
   RefreshCw,
+  Scissors,
+  Trash2,
   X,
 } from "lucide";
 
-import { api, fileUrl, type MediaFile } from "../shared/api";
-import { saveSettings, store } from "../shared/settings";
+import {
+  imageCategories,
+  imagePath,
+  imageThumb,
+  libraryImages,
+  onLibrary,
+  type ImageItem,
+} from "../images";
+import { api, fileUrl, type ClipLibrary, type MediaFile } from "../shared/api";
+import { saveSettings, setRecents, store } from "../shared/settings";
 import {
   ago,
   basename,
+  dirname,
   ext,
   fmt,
   fmtSize,
   h,
   icon,
+  join,
   menu,
+  modal,
+  stem,
   toast,
   type MenuItem,
 } from "../shared/ui";
 import { IMAGE_EXTS, TEMPLATES, templatePreview } from "./overlays";
+import { session } from "./state";
 
 type Info = { duration: number; thumb: string | null };
 
 const POLL_MS = 4000;
+/** the sidebar shows this many per group, the library window has the rest */
+const SIDEBAR_MAX = 8;
 const listings = new Map<string, MediaFile[] | { error: string }>();
 const infos = new Map<string, Info>();
 const pending = new Set<string>();
 const queue: { key: string; path: string }[] = [];
 let active = 0;
-let changed: () => void = () => {};
+let clipLib: ClipLibrary | null = null;
 
-const infoKey = (path: string, modified = 0) => `${path}|${modified}`;
+const listeners = new Set<() => void>();
+/** Runs `fn` whenever anything in the pool changes. Returns a function that stops it. */
+export function onMediaChange(fn: () => void) {
+  listeners.add(fn);
+  return () => void listeners.delete(fn);
+}
+const changed = () => listeners.forEach(fn => fn());
 
-/** Look for new or removed videos in the watched folders, and redraw if anything changed. */
+export const infoKey = (path: string, modified = 0) => `${path}|${modified}`;
+export const isImage = (path: string) => IMAGE_EXTS.includes(ext(path));
+
+/** Look for new or removed files in the watched folders and the library, and redraw if anything changed. */
 export async function refreshMedia() {
   let dirty = false;
   const folders = store.settings.mediaFolders;
@@ -53,8 +82,8 @@ export async function refreshMedia() {
       dirty = true;
     }
   }
-  await Promise.all(
-    folders.map(async dir => {
+  await Promise.all([
+    ...folders.map(async dir => {
       let next: MediaFile[] | { error: string };
       try {
         next = await api.listMedia(dir);
@@ -66,25 +95,34 @@ export async function refreshMedia() {
         listings.set(dir, next);
         dirty = true;
       }
-    })
-  );
+    }),
+    api
+      .libraryList()
+      .then(next => {
+        if (JSON.stringify(next) !== JSON.stringify(clipLib)) {
+          clipLib = next;
+          dirty = true;
+        }
+      })
+      .catch(() => {}),
+  ]);
   if (dirty) changed();
 }
 
-/** Every video in the watched folders. */
+/** Every video and image in the watched folders. */
 export function poolVideos() {
   return [...listings.values()].flatMap(l => (Array.isArray(l) ? l : []));
 }
 
+export const folderListing = (dir: string) => listings.get(dir);
+export const clipLibrary = () => clipLib;
+
 export function startMediaWatch(onChange: () => void) {
-  changed = onChange;
+  onMediaChange(onChange);
+  onLibrary(changed);
   refreshMedia();
   setInterval(() => {
-    if (
-      document.visibilityState === "visible" &&
-      store.settings.mediaFolders.length
-    )
-      refreshMedia();
+    if (document.visibilityState === "visible") refreshMedia();
   }, POLL_MS);
   window.addEventListener("focus", () => refreshMedia());
 }
@@ -104,7 +142,7 @@ export async function addMediaFolder(dir?: string) {
   await refreshMedia();
 }
 
-/** Keep images in the pool's Images group, newest first. */
+/** Keep images in the pool's Images tab, newest first. */
 export function rememberImages(paths: string[]) {
   const list = store.settings.mediaImages;
   const next = [...new Set([...paths, ...list])].slice(0, 200);
@@ -116,7 +154,7 @@ export function rememberImages(paths: string[]) {
   changed();
 }
 
-async function addPoolImages() {
+export async function addPoolImages() {
   const picked = await open({
     multiple: true,
     directory: false,
@@ -125,7 +163,7 @@ async function addPoolImages() {
   if (Array.isArray(picked) && picked.length) rememberImages(picked);
 }
 
-function forgetImage(path: string) {
+export function forgetImage(path: string) {
   store.settings.mediaImages = store.settings.mediaImages.filter(
     p => p !== path
   );
@@ -133,7 +171,7 @@ function forgetImage(path: string) {
   changed();
 }
 
-function removeFolder(dir: string) {
+export function removeFolder(dir: string) {
   store.settings.mediaFolders = store.settings.mediaFolders.filter(
     d => d !== dir
   );
@@ -141,13 +179,244 @@ function removeFolder(dir: string) {
   refreshMedia();
 }
 
-// thumbnails and durations load lazily for items that scroll into view, two at a time
+// ---- the clip library: exports in the app's own folder, sorted into categories
+
+/** A one-line text prompt. Resolves to the trimmed text, or null when cancelled. */
+export function promptText(
+  title: string,
+  value: string,
+  ok: string,
+  placeholder = ""
+) {
+  return new Promise<string | null>(resolve => {
+    let done = false;
+    const finish = (v: string | null) => {
+      if (done) return;
+      done = true;
+      resolve(v);
+      close();
+    };
+    const input = h("input", {
+      class: "input",
+      value,
+      placeholder,
+      spellcheck: "false",
+      onkeydown: (e: KeyboardEvent) => {
+        if (e.key === "Enter" && input.value.trim()) {
+          e.preventDefault();
+          finish(input.value.trim());
+        }
+      },
+    }) as HTMLInputElement;
+    const { close } = modal(
+      title,
+      h(
+        "div",
+        { class: "form" },
+        input,
+        h(
+          "div",
+          { class: "modal-foot" },
+          h(
+            "button",
+            { class: "btn btn-ghost", onclick: () => finish(null) },
+            "Cancel"
+          ),
+          h(
+            "button",
+            {
+              class: "btn btn-primary",
+              onclick: () => input.value.trim() && finish(input.value.trim()),
+            },
+            ok
+          )
+        )
+      ),
+      {
+        onClose: () => {
+          if (!done) {
+            done = true;
+            resolve(null);
+          }
+        },
+      }
+    );
+    requestAnimationFrame(() => {
+      input.focus();
+      input.select();
+    });
+  });
+}
+
+const fail = (title: string) => (err: unknown) =>
+  toast(title, { body: String(err), error: true });
+
+/** The open clip holds its file, so it can't be moved or deleted. */
+function busy(path: string) {
+  if (session?.path !== path) return false;
+  toast("That clip is open", {
+    body: "Close it first (Ctrl W), then try again.",
+  });
+  return true;
+}
+
+/** A clip moved or renamed: keep its spot in Recent. */
+function moved(from: string, to: string) {
+  if (from === to) return;
+  if (store.recents.some(r => r.path === from))
+    setRecents(
+      store.recents.map(r => (r.path === from ? { ...r, path: to } : r))
+    );
+}
+
+export async function newCategory() {
+  const name = await promptText(
+    "New category",
+    "",
+    "Create",
+    "e.g. Highlights"
+  );
+  if (!name) return null;
+  try {
+    const made = await api.libraryAddCategory(name);
+    await refreshMedia();
+    return made;
+  } catch (err) {
+    fail("Couldn't make that category")(err);
+    return null;
+  }
+}
+
+export async function renameCategory(name: string) {
+  const to = await promptText("Rename category", name, "Rename");
+  if (!to || to === name) return null;
+  try {
+    const done = await api.libraryRenameCategory(name, to);
+    const dir = clipLib?.dir ?? store.paths.clips;
+    const from = join(dir, name);
+    for (const r of store.recents)
+      if (dirname(r.path) === from)
+        moved(r.path, join(join(dir, done), basename(r.path)));
+    if (store.settings.exportCategory === name) {
+      store.settings.exportCategory = done;
+      saveSettings();
+    }
+    await refreshMedia();
+    return done;
+  } catch (err) {
+    fail("Couldn't rename that category")(err);
+    return null;
+  }
+}
+
+export async function removeCategory(name: string) {
+  const inside = clipLib?.clips.filter(c => c.category === name) ?? [];
+  if (inside.some(c => busy(c.path))) return;
+  try {
+    await api.libraryRemoveCategory(name);
+    if (store.settings.exportCategory === name) {
+      store.settings.exportCategory = "";
+      saveSettings();
+    }
+    await refreshMedia();
+    toast(`Removed ${name}`, {
+      body: inside.length
+        ? `${inside.length} ${inside.length === 1 ? "clip is" : "clips are"} still in the library, with no category.`
+        : undefined,
+    });
+  } catch (err) {
+    fail("Couldn't remove that category")(err);
+  }
+}
+
+export async function moveClip(path: string, category: string) {
+  if (busy(path)) return;
+  try {
+    const to = await api.libraryMove(path, category);
+    moved(path, to);
+    await refreshMedia();
+  } catch (err) {
+    fail("Couldn't move that clip")(err);
+  }
+}
+
+export async function renameClip(path: string) {
+  if (busy(path)) return;
+  const name = await promptText("Rename clip", stem(path), "Rename");
+  if (!name || name === stem(path)) return;
+  try {
+    const to = await api.libraryRename(path, name);
+    moved(path, to);
+    await refreshMedia();
+  } catch (err) {
+    fail("Couldn't rename that clip")(err);
+  }
+}
+
+export async function trashClip(path: string) {
+  if (busy(path)) return;
+  try {
+    await api.libraryTrash(path);
+    setRecents(store.recents.filter(r => r.path !== path));
+    await refreshMedia();
+    toast("Moved to the recycle bin", { body: basename(path) });
+  } catch (err) {
+    fail("Couldn't delete that clip")(err);
+  }
+}
+
+/** "Move to" for a library clip: every category, plus a new one. */
+export function moveItems(path: string, current: string): MenuItem[] {
+  const cats = clipLib?.categories ?? [];
+  return [
+    {
+      label: "No category",
+      checked: current === "",
+      run: () => moveClip(path, ""),
+    },
+    cats.length ? "sep" : null,
+    ...cats.map(c => ({
+      label: c,
+      icon: Folder,
+      checked: current === c,
+      run: () => moveClip(path, c),
+    })),
+    "sep",
+    {
+      label: "New category…",
+      icon: FolderPlus,
+      run: async () => {
+        const c = await newCategory();
+        if (c) moveClip(path, c);
+      },
+    },
+  ];
+}
+
+/** Everything you can do with a clip in the library, for its "…" and right-click menus. */
+export function libraryClipActions(path: string, category: string): MenuItem[] {
+  return [
+    { label: "Move to", icon: FolderInput, items: moveItems(path, category) },
+    { label: "Rename…", icon: Pencil, run: () => renameClip(path) },
+    { label: "Show in folder", icon: FolderOpen, run: () => api.reveal(path) },
+    "sep",
+    {
+      label: "Move to recycle bin",
+      icon: Trash2,
+      danger: true,
+      run: () => trashClip(path),
+    },
+  ];
+}
+
+// ---- thumbnails and durations load lazily for items that scroll into view, two at a time
+
 const observer = new IntersectionObserver(entries => {
   for (const entry of entries) {
     if (!entry.isIntersecting) continue;
     const el = entry.target as HTMLElement;
     observer.unobserve(el);
-    const key = el.dataset.key!;
+    const key = el.dataset.infoKey!;
     if (!infos.has(key) && !pending.has(key)) {
       pending.add(key);
       queue.push({ key, path: el.dataset.path! });
@@ -165,7 +434,7 @@ function pump() {
       .then(info => {
         infos.set(job.key, info);
         for (const el of document.querySelectorAll<HTMLElement>(
-          `.media-item[data-key="${CSS.escape(job.key)}"]`
+          `[data-info-key="${CSS.escape(job.key)}"]`
         ))
           fillInfo(el, info);
       })
@@ -182,8 +451,8 @@ function pump() {
 const thumbImgs = new Map<string, HTMLImageElement>();
 
 function fillInfo(el: HTMLElement, info: Info) {
-  const thumb = el.querySelector(".media-thumb")!;
-  if (info.thumb) {
+  const thumb = el.querySelector(".media-thumb");
+  if (info.thumb && thumb) {
     let img = thumbImgs.get(info.thumb);
     if (!img || img.isConnected) {
       img = h("img", {
@@ -199,6 +468,17 @@ function fillInfo(el: HTMLElement, info: Info) {
   if (dur && info.duration) dur.textContent = fmt(info.duration, false);
 }
 
+/** Fill in `el`'s .media-thumb and .media-dur once it scrolls into view. */
+export function watchInfo(el: HTMLElement, path: string, key: string) {
+  el.dataset.infoKey = key;
+  el.dataset.path = path;
+  const info = infos.get(key);
+  if (info) fillInfo(el, info);
+  else observer.observe(el);
+}
+
+// ---- sidebar rows
+
 type ItemOpts = {
   path: string;
   name: string;
@@ -210,30 +490,35 @@ type ItemOpts = {
   addAudio?: () => void;
   /** an image: clicking lays it over the open clip instead of opening it */
   image?: boolean;
+  /** a picture to show instead of loading the file itself */
+  thumb?: string;
   actions: MenuItem[];
 };
 
-function item(o: ItemOpts) {
-  if (o.image) return imageItem(o);
-  const more = h(
+function moreBtn(items: () => MenuItem[]) {
+  const btn = h(
     "button",
     {
       class: "icon-btn sm more",
+      "aria-label": "More",
       onclick: (e: MouseEvent) => {
         e.stopPropagation();
-        menu(more, o.actions);
+        menu(btn, items());
       },
     },
     icon(Ellipsis, 15)
   );
+  return btn;
+}
+
+function item(o: ItemOpts) {
+  if (o.image) return imageItem(o);
   const el = h(
     "div",
     {
       class: `media-item${o.current ? " active" : ""}`,
       role: "button",
       title: o.path,
-      "data-key": o.key,
-      "data-path": o.path,
       onclick: o.open,
       oncontextmenu: (e: MouseEvent) => {
         e.preventDefault();
@@ -267,31 +552,18 @@ function item(o: ItemOpts) {
         o.meta
       )
     ),
-    more
+    moreBtn(() => o.actions)
   );
-  const info = infos.get(o.key);
-  if (info) fillInfo(el, info);
-  else observer.observe(el);
+  watchInfo(el, o.path, o.key);
   return el;
 }
 
 function imageItem(o: ItemOpts) {
-  const more = h(
-    "button",
-    {
-      class: "icon-btn sm more",
-      onclick: (e: MouseEvent) => {
-        e.stopPropagation();
-        menu(more, o.actions);
-      },
-    },
-    icon(Ellipsis, 15)
-  );
   const thumb = h(
     "div",
     { class: "media-thumb image" },
     h("img", {
-      src: fileUrl(o.path),
+      src: o.thumb ?? fileUrl(o.path),
       alt: "",
       draggable: "false",
       loading: "lazy",
@@ -327,24 +599,25 @@ function imageItem(o: ItemOpts) {
       h("div", { class: "media-name" }, o.name),
       h("div", { class: "media-meta" }, o.meta)
     ),
-    more
+    moreBtn(() => o.actions)
   );
 }
 
-const needClip = () =>
+export const needClip = () =>
   toast("Open a video first", {
-    body: "Images and templates from the pool get laid over the open clip.",
+    body: "Images and templates get laid over the open clip.",
   });
 
-function templateGrid(add?: (id: string) => void) {
+export function templateGrid(add?: (id: string) => void, cls = "pool-tpls") {
   return h(
     "div",
-    { class: "pool-tpls" },
-    ...TEMPLATES.map(t =>
+    { class: cls },
+    ...TEMPLATES.map((t, i) =>
       h(
         "button",
         {
           class: "tpl-tile",
+          style: `--i:${i}`,
           "data-tip": `Add ${t.label.toLowerCase()} at the playhead`,
           onclick: () => (add ? add(t.id) : needClip()),
         },
@@ -355,23 +628,24 @@ function templateGrid(add?: (id: string) => void) {
   );
 }
 
+function toggleCollapsed(id: string) {
+  const ui = store.settings.ui;
+  ui.collapsed = ui.collapsed.includes(id)
+    ? ui.collapsed.filter(x => x !== id)
+    : [...ui.collapsed, id];
+  saveSettings();
+  changed();
+}
+
 function group(
   id: string,
   title: string,
   count: number | null,
   children: Node[],
-  extra: Node | null = null,
   items: MenuItem[] = []
 ) {
   const collapsed = store.settings.ui.collapsed.includes(id);
-  const toggle = () => {
-    const list = store.settings.ui.collapsed;
-    store.settings.ui.collapsed = collapsed
-      ? list.filter(x => x !== id)
-      : [...list, id];
-    saveSettings();
-    changed();
-  };
+  const toggle = () => toggleCollapsed(id);
   return h(
     "div",
     { class: `media-group${collapsed ? " collapsed" : ""}` },
@@ -380,6 +654,7 @@ function group(
       {
         class: "media-group-head",
         role: "button",
+        "aria-expanded": String(!collapsed),
         onclick: toggle,
         oncontextmenu: (e: MouseEvent) => {
           e.preventDefault();
@@ -397,169 +672,358 @@ function group(
       h("span", { class: "chev" }, icon(ChevronRight, 14)),
       h("span", { class: "media-group-title", title }, title),
       count != null ? h("span", { class: "media-count" }, String(count)) : null,
-      extra
+      items.length ? moreBtn(() => items) : null
     ),
     collapsed ? null : h("div", { class: "media-items" }, ...children)
   );
 }
 
-export function renderMediaPool(opts: {
+export type PoolOpts = {
   current: string | null;
   open: (path: string) => void;
   removeRecent: (path: string) => void;
+  /** opens the library window at a section, see library.ts */
+  browse: (section?: string) => void;
   addAudio?: (path: string) => void;
-  /** these two are missing when no clip is open */
-  addImage?: (path: string) => void;
+  /** these are missing when no clip is open */
+  addImage?: (path: string, name?: string) => void;
   addTemplate?: (id: string) => void;
-}) {
+  editImage: (id: string) => void;
+};
+
+export function renderMediaPool(opts: PoolOpts) {
   const addAudio = (path: string) =>
     opts.addAudio && (() => opts.addAudio!(path));
-  const addImage = (path: string) => () =>
-    opts.addImage ? opts.addImage(path) : needClip();
-  const isImage = (path: string) => IMAGE_EXTS.includes(ext(path));
-  const groups: Node[] = [];
-  const recents = store.recents;
-  if (recents.length) {
-    groups.push(
-      group(
-        "recent",
-        "Recent",
-        recents.length,
-        recents.map(r =>
-          item({
-            path: r.path,
-            name: basename(r.path),
-            meta: ago(r.at),
-            key: infoKey(r.path),
-            current: opts.current === r.path,
-            open: () => opts.open(r.path),
-            addAudio: addAudio(r.path),
-            actions: [
-              {
-                label: "Show in folder",
-                icon: FolderOpen,
-                run: () => api.reveal(r.path),
-              },
-              {
-                label: "Remove from recents",
-                icon: X,
-                danger: true,
-                run: () => opts.removeRecent(r.path),
-              },
-            ],
-          })
-        )
-      )
-    );
-  }
+  const addImage = (path: string, name?: string) => () =>
+    opts.addImage ? opts.addImage(path, name) : needClip();
 
-  const images = store.settings.mediaImages;
-  const imageList = images.length
-    ? images.map(p =>
-        item({
-          path: p,
-          name: basename(p),
-          meta: ext(p).toUpperCase(),
-          key: p,
-          current: false,
-          image: true,
-          open: addImage(p),
-          actions: [
+  /** the first few, and a way into the library for the rest */
+  const capped = <T>(
+    list: T[],
+    section: string,
+    build: (x: T) => Node
+  ): Node[] =>
+    [
+      ...list.slice(0, SIDEBAR_MAX).map(build),
+      list.length > SIDEBAR_MAX
+        ? h(
+            "button",
+            { class: "media-more", onclick: () => opts.browse(section) },
+            `See all ${list.length}`,
+            icon(ArrowRight, 14)
+          )
+        : null,
+    ].filter(Boolean) as Node[];
+
+  const ui = store.settings.ui;
+  const tab = ui.poolTab;
+  const lib = clipLib;
+  const images = libraryImages();
+  const added = store.settings.mediaImages;
+
+  // ---- Clips: recently opened, and the watched folders
+  const clipsTab = () => {
+    const groups: Node[] = [];
+    const recents = store.recents;
+    if (recents.length)
+      groups.push(
+        group(
+          "recent",
+          "Recent",
+          recents.length,
+          capped(recents, "recent", r =>
+            item({
+              path: r.path,
+              name: basename(r.path),
+              meta: ago(r.at),
+              key: infoKey(r.path),
+              current: opts.current === r.path,
+              open: () => opts.open(r.path),
+              addAudio: addAudio(r.path),
+              actions: [
+                {
+                  label: "Show in folder",
+                  icon: FolderOpen,
+                  run: () => api.reveal(r.path),
+                },
+                {
+                  label: "Remove from recents",
+                  icon: X,
+                  danger: true,
+                  run: () => opts.removeRecent(r.path),
+                },
+              ],
+            })
+          ),
+          [
             {
-              label: "Show in folder",
-              icon: FolderOpen,
-              run: () => api.reveal(p),
+              label: "See all in the library",
+              icon: ArrowRight,
+              run: () => opts.browse("recent"),
             },
-            {
-              label: "Remove from media pool",
-              icon: X,
-              danger: true,
-              run: () => forgetImage(p),
-            },
-          ],
-        })
-      )
-    : [
+          ]
+        )
+      );
+    for (const dir of store.settings.mediaFolders) {
+      const listing = listings.get(dir);
+      const files = Array.isArray(listing) ? listing : [];
+      const folderItems: MenuItem[] = [
+        {
+          label: "See all in the library",
+          icon: ArrowRight,
+          run: () => opts.browse(`folder:${dir}`),
+        },
+        {
+          label: "Open folder",
+          icon: FolderOpen,
+          run: () => api.openFolder(dir),
+        },
+        { label: "Refresh", icon: RefreshCw, run: () => refreshMedia() },
+        "sep",
+        {
+          label: "Remove from media pool",
+          icon: X,
+          danger: true,
+          run: () => removeFolder(dir),
+        },
+      ];
+      const children = !listing
+        ? [h("div", { class: "media-note" }, "Looking…")]
+        : "error" in listing
+          ? [h("div", { class: "media-note warn" }, "Can't read this folder")]
+          : files.length
+            ? capped(files, `folder:${dir}`, f =>
+                item({
+                  path: f.path,
+                  name: f.name,
+                  meta: fmtSize(f.size),
+                  key: infoKey(f.path, f.modified),
+                  current: opts.current === f.path,
+                  image: isImage(f.path),
+                  open: isImage(f.path)
+                    ? addImage(f.path)
+                    : () => opts.open(f.path),
+                  addAudio: addAudio(f.path),
+                  actions: [
+                    {
+                      label: "Show in folder",
+                      icon: FolderOpen,
+                      run: () => api.reveal(f.path),
+                    },
+                  ],
+                })
+              )
+            : [h("div", { class: "media-note" }, "Nothing in here yet")];
+      groups.push(
+        group(dir, basename(dir) || dir, files.length, children, folderItems)
+      );
+    }
+    if (!store.settings.mediaFolders.length)
+      groups.push(
+        h(
+          "button",
+          { class: "media-empty", onclick: () => addMediaFolder() },
+          icon(Folder, 18, 1.5),
+          h("span", {}, "Add a folder"),
+          h(
+            "span",
+            { class: "dim small" },
+            "Point it at your recordings folder and new clips show up here on their own. You can also drop a folder onto the window."
+          )
+        )
+      );
+    return groups;
+  };
+
+  // ---- Edits: what came out of Shears, by category
+  const editsTab = () => {
+    if (!lib) return [h("div", { class: "media-note" }, "Looking…")];
+    if (!lib.clips.length && !lib.categories.length)
+      return [
         h(
           "div",
-          { class: "media-note" },
-          "Drop images onto the window or add some here, and they stay around for every clip."
+          { class: "media-empty static" },
+          icon(Scissors, 18, 1.5),
+          h("span", {}, "Your edits land here"),
+          h(
+            "span",
+            { class: "dim small" },
+            "Export a clip and it's saved in Shears' own library. Sort them into categories as you go, or make one now."
+          ),
+          h(
+            "button",
+            { class: "btn btn-secondary btn-sm", onclick: () => newCategory() },
+            icon(FolderPlus, 14),
+            "New category"
+          )
         ),
       ];
+    const clipItem = (c: (typeof lib.clips)[number]) =>
+      item({
+        path: c.path,
+        name: c.name,
+        meta: `${fmtSize(c.size)} · ${ago(c.modified)}`,
+        key: infoKey(c.path, c.modified),
+        current: opts.current === c.path,
+        open: () => opts.open(c.path),
+        addAudio: addAudio(c.path),
+        actions: libraryClipActions(c.path, c.category),
+      });
+    const groups: Node[] = [];
+    const loose = lib.clips.filter(c => !c.category);
+    if (loose.length)
+      groups.push(
+        group(
+          "edits:",
+          lib.categories.length ? "No category" : "All edits",
+          loose.length,
+          capped(loose, "edits:", clipItem),
+          [
+            {
+              label: "See all in the library",
+              icon: ArrowRight,
+              run: () => opts.browse("edits:"),
+            },
+          ]
+        )
+      );
+    for (const cat of lib.categories) {
+      const inside = lib.clips.filter(c => c.category === cat);
+      groups.push(
+        group(
+          `edits:${cat}`,
+          cat,
+          inside.length,
+          inside.length
+            ? capped(inside, `edits:${cat}`, clipItem)
+            : [
+                h(
+                  "div",
+                  { class: "media-note" },
+                  "Nothing in here yet. Pick it when exporting, or move clips in from the library."
+                ),
+              ],
+          [
+            {
+              label: "See all in the library",
+              icon: ArrowRight,
+              run: () => opts.browse(`edits:${cat}`),
+            },
+            {
+              label: "Open folder",
+              icon: FolderOpen,
+              run: () => api.openFolder(join(lib.dir, cat)),
+            },
+            { label: "Rename…", icon: Pencil, run: () => renameCategory(cat) },
+            "sep",
+            {
+              label: "Remove category",
+              hint: "keeps the clips",
+              icon: X,
+              danger: true,
+              run: () => removeCategory(cat),
+            },
+          ]
+        )
+      );
+    }
+    return groups;
+  };
 
-  for (const dir of store.settings.mediaFolders) {
-    const listing = listings.get(dir);
-    const files = Array.isArray(listing) ? listing : [];
-    const folderItems: MenuItem[] = [
-      {
-        label: "Open folder",
-        icon: FolderOpen,
-        run: () => api.openFolder(dir),
-      },
-      { label: "Refresh", icon: RefreshCw, run: () => refreshMedia() },
-      {
-        label: "Remove from media pool",
-        icon: X,
-        danger: true,
-        run: () => removeFolder(dir),
-      },
-    ];
-    const folderMenu = h(
-      "button",
-      {
-        class: "icon-btn sm more",
-        onclick: (e: MouseEvent) => {
-          e.stopPropagation();
-          menu(folderMenu, folderItems);
-        },
-      },
-      icon(Ellipsis, 15)
-    );
-    const children = !listing
-      ? [h("div", { class: "media-note" }, "Looking…")]
-      : "error" in listing
-        ? [h("div", { class: "media-note warn" }, "Can't read this folder")]
-        : files.length
-          ? files.map(f =>
+  // ---- Images: the image library by category, and pictures added from anywhere
+  const imagesTab = () => {
+    const groups: Node[] = [];
+    const libItem = (i: ImageItem) =>
+      item({
+        path: imagePath(i.id),
+        name: i.name,
+        meta: `${i.w} × ${i.h}`,
+        key: i.id,
+        current: false,
+        image: true,
+        thumb: imageThumb(i),
+        open: addImage(imagePath(i.id), i.name),
+        actions: [
+          {
+            label: "Edit in the image editor",
+            icon: Pencil,
+            run: () => opts.editImage(i.id),
+          },
+          {
+            label: "Show in folder",
+            icon: FolderOpen,
+            run: () => api.reveal(imagePath(i.id)),
+          },
+        ],
+      });
+    const newest = (list: ImageItem[]) =>
+      [...list].sort((a, b) => b.updated - a.updated);
+    const cats = imageCategories();
+    const loose = newest(images.filter(i => !i.category));
+    if (loose.length)
+      groups.push(
+        group(
+          "images:",
+          cats.length ? "Unsorted" : "Image library",
+          loose.length,
+          capped(loose, "images:", libItem)
+        )
+      );
+    for (const [cat, n] of cats)
+      groups.push(
+        group(
+          `images:${cat}`,
+          cat,
+          n,
+          capped(
+            newest(images.filter(i => i.category === cat)),
+            `images:${cat}`,
+            libItem
+          )
+        )
+      );
+    groups.push(
+      group(
+        "added",
+        "Added",
+        added.length,
+        added.length
+          ? capped(added, "added", p =>
               item({
-                path: f.path,
-                name: f.name,
-                meta: fmtSize(f.size),
-                key: infoKey(f.path, f.modified),
-                current: opts.current === f.path,
-                image: isImage(f.path),
-                open: isImage(f.path)
-                  ? addImage(f.path)
-                  : () => opts.open(f.path),
-                addAudio: addAudio(f.path),
+                path: p,
+                name: basename(p),
+                meta: ext(p).toUpperCase(),
+                key: p,
+                current: false,
+                image: true,
+                open: addImage(p),
                 actions: [
                   {
                     label: "Show in folder",
                     icon: FolderOpen,
-                    run: () => api.reveal(f.path),
+                    run: () => api.reveal(p),
+                  },
+                  {
+                    label: "Remove from media pool",
+                    icon: X,
+                    danger: true,
+                    run: () => forgetImage(p),
                   },
                 ],
               })
             )
-          : [h("div", { class: "media-note" }, "Nothing in here yet")];
-    groups.push(
-      group(
-        dir,
-        basename(dir) || dir,
-        files.length,
-        children,
-        folderMenu,
-        folderItems
+          : [
+              h(
+                "div",
+                { class: "media-note" },
+                "Drop pictures onto the window or add some with the + above, and they stay around for every clip."
+              ),
+            ]
       )
     );
-  }
+    return groups;
+  };
 
-  // clips, templates and images each get the whole column, so a long list of
-  // clips can't push the others out of sight
-  const ui = store.settings.ui;
-  const tab = ui.poolTab;
-  const clipCount =
-    recents.length + poolVideos().filter(f => !isImage(f.path)).length;
   const tabBtn = (id: typeof tab, label: string, count = 0) =>
     h(
       "button",
@@ -589,48 +1053,50 @@ export function renderMediaPool(opts: {
           },
           icon(FolderPlus, 15)
         )
-      : tab === "images"
+      : tab === "edits"
         ? h(
             "button",
             {
               class: "icon-btn sm",
-              "data-tip": "Add images to keep them handy",
+              "data-tip": "New category",
+              onclick: () => newCategory(),
+            },
+            icon(FolderPlus, 15)
+          )
+        : h(
+            "button",
+            {
+              class: "icon-btn sm",
+              "data-tip": "Add pictures to keep them handy",
               onclick: () => addPoolImages(),
             },
             icon(ImagePlus, 15)
-          )
-        : null;
+          );
 
-  const body =
-    tab === "templates"
-      ? [
-          opts.addTemplate
-            ? null
-            : h(
-                "div",
-                { class: "media-note" },
-                "Open a video, then click one to add it at the playhead."
-              ),
-          templateGrid(opts.addTemplate),
-        ]
-      : tab === "images"
-        ? [h("div", { class: "media-items" }, ...imageList)]
-        : [
-            ...groups,
-            store.settings.mediaFolders.length
-              ? null
-              : h(
-                  "button",
-                  { class: "media-empty", onclick: () => addMediaFolder() },
-                  icon(Folder, 18, 1.5),
-                  h("span", {}, "Add a folder"),
-                  h(
-                    "span",
-                    { class: "dim small" },
-                    "Point it at your recordings folder and new clips show up here on their own. You can also drop a folder onto the window."
-                  )
-                ),
-          ];
+  const clipCount =
+    store.recents.length + poolVideos().filter(f => !isImage(f.path)).length;
+
+  // templates only do something with a clip open, so they get their own shelf then
+  const shelfOpen = !ui.collapsed.includes("templates");
+  const shelf = opts.addTemplate
+    ? h(
+        "div",
+        { class: `tpl-shelf${shelfOpen ? "" : " collapsed"}` },
+        h(
+          "div",
+          {
+            class: "media-group-head tpl-shelf-head",
+            role: "button",
+            "aria-expanded": String(shelfOpen),
+            onclick: () => toggleCollapsed("templates"),
+          },
+          h("span", { class: "chev" }, icon(ChevronRight, 14)),
+          h("span", { class: "media-group-title" }, "Templates"),
+          h("span", { class: "media-count" }, "at the playhead")
+        ),
+        h("div", { class: "tpl-shelf-body" }, templateGrid(opts.addTemplate))
+      )
+    : null;
 
   return h(
     "div",
@@ -642,11 +1108,20 @@ export function renderMediaPool(opts: {
         "div",
         { class: "pool-tabs", role: "tablist" },
         tabBtn("clips", "Clips", clipCount),
-        tabBtn("templates", "Templates"),
-        tabBtn("images", "Images", images.length)
+        tabBtn("edits", "Edits", lib?.clips.length ?? 0),
+        tabBtn("images", "Images", images.length + added.length)
       ),
       action
     ),
-    h("div", { class: "media-scroll" }, ...body)
+    h(
+      "div",
+      { class: "media-scroll" },
+      ...(tab === "edits"
+        ? editsTab()
+        : tab === "images"
+          ? imagesTab()
+          : clipsTab())
+    ),
+    shelf
   );
 }

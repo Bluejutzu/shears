@@ -4,12 +4,14 @@ import {
   type IconNode,
   Image as ImageIcon,
   Keyboard,
+  LibraryBig,
   Plus,
   Settings as SettingsIcon,
   TriangleAlert,
 } from "lucide";
 
 import {
+  editImage,
   enterImages,
   imageShortcuts,
   leaveImages,
@@ -31,6 +33,7 @@ import {
   renderHome,
 } from "./home";
 import { actions, keyLabel, showShortcuts } from "./keys";
+import { openLibrary } from "./library";
 import { renderMediaPool } from "./media";
 import {
   appMode,
@@ -118,26 +121,47 @@ export function renderSidebar() {
   sidebarEl.replaceChildren(
     h(
       "nav",
-      { class: "nav" },
+      { class: "nav nav-row" },
       h(
         "button",
         { class: "nav-item primary", onclick: openDialog },
         icon(Plus, 18),
         h("span", {}, "Open video")
+      ),
+      h(
+        "button",
+        {
+          class: "nav-item lib-open",
+          "data-tip": "Library: every clip, edit, image and template",
+          "data-key": "Ctrl L",
+          "aria-label": "Library",
+          onclick: () => openLibrary(),
+        },
+        icon(LibraryBig, 19)
       )
     ),
     renderMediaPool({
       current: session?.path ?? null,
       open: openFile,
       removeRecent: p => recents.remove(p),
+      browse: openLibrary,
+      editImage: editImageInEditor,
       addAudio: session ? p => addAudioTrack(undefined, p) : undefined,
-      addImage: session ? p => addImage(undefined, p) : undefined,
+      addImage: session
+        ? (p, name) => addImage(undefined, p, name ? { name } : undefined)
+        : undefined,
       addTemplate: session ? id => addTemplate(id) : undefined,
     }),
     sidebarFooter(() => closeSession())
   );
   const scroller = sidebarEl.querySelector(".media-scroll");
   if (scroller) scroller.scrollTop = scroll;
+}
+
+/** Jump over to the image editor with a library picture open. */
+export function editImageInEditor(id: string) {
+  setMode("image");
+  editImage(id);
 }
 
 /** The app name, tools and settings at the bottom of both sidebars. */

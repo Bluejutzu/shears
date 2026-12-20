@@ -325,7 +325,7 @@ pub async fn thumbnail(app: AppHandle, path: String, at: f64) -> Result<String, 
     blocking(move || make_thumb(&app, &path, at)).await
 }
 
-const VIDEO_EXTS: &[&str] = &["mp4", "mov", "mkv", "webm", "m4v", "avi", "flv", "ts", "wmv", "mts", "m2ts", "3gp"];
+pub const VIDEO_EXTS: &[&str] = &["mp4", "mov", "mkv", "webm", "m4v", "avi", "flv", "ts", "wmv", "mts", "m2ts", "3gp"];
 const IMAGE_EXTS: &[&str] = &["png", "jpg", "jpeg", "webp", "gif", "bmp"];
 
 #[derive(Serialize)]

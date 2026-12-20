@@ -4362,19 +4362,19 @@ kbd {
   box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.25);
 }
 
-/* ---------- pages (Edit / Captions / Review), switched from the bar at the bottom ---------- */
+/* ---------- pages (Edit / Captions / Review): a notch at the bottom edge that opens on hover ---------- */
 
-.app {
-  grid-template-rows: 44px 1fr auto;
-}
-
+/* a zero-size anchor at the bottom middle; everything hangs off it */
 .pagebar {
-  grid-row: 3;
-  grid-column: 1 / -1;
-  display: flex;
-  justify-content: center;
-  gap: 4px;
-  padding: 6px 0 8px;
+  --near: 0;
+  --pb-w: 320px;
+  position: fixed;
+  left: 50%;
+  bottom: 0;
+  z-index: 30;
+  width: 0;
+  height: 0;
+  pointer-events: none;
 }
 
 .pagebar[hidden],
@@ -4382,39 +4382,185 @@ body[data-mode="image"] .pagebar {
   display: none;
 }
 
+/* where hovering opens it: wider than the notch, but low enough not to get in the way */
+.pb-hot {
+  position: absolute;
+  left: -110px;
+  bottom: 0;
+  width: 220px;
+  height: 14px;
+  pointer-events: auto;
+}
+
+.pb-shape {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  width: calc(64px + var(--near) * 14px);
+  height: calc(9px + var(--near) * 4px);
+  transform: translateX(-50%);
+  border-radius: 10px 10px 0 0;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-bottom: 0;
+  overflow: hidden;
+  pointer-events: auto;
+  cursor: pointer;
+  /* closing: quick and plain */
+  transition:
+    width 0.24s cubic-bezier(0.4, 0, 0.2, 1),
+    height 0.24s cubic-bezier(0.4, 0, 0.2, 1),
+    border-radius 0.24s cubic-bezier(0.4, 0, 0.2, 1),
+    box-shadow 0.24s;
+}
+
+.pagebar.open .pb-shape {
+  width: calc(var(--pb-w) + 12px);
+  height: 52px;
+  border-radius: 16px 16px 0 0;
+  box-shadow: var(--shadow);
+  cursor: default;
+  /* opening: a little springy */
+  transition:
+    width 0.46s cubic-bezier(0.34, 1.36, 0.5, 1),
+    height 0.4s cubic-bezier(0.34, 1.5, 0.5, 1),
+    border-radius 0.3s ease,
+    box-shadow 0.3s;
+}
+
+/* the collapsed notch shows which page you're on */
+.pb-peek {
+  position: absolute;
+  left: 50%;
+  bottom: 3px;
+  display: flex;
+  gap: 4px;
+  transform: translateX(-50%);
+  transition:
+    opacity 0.16s 0.1s,
+    transform 0.22s 0.08s;
+}
+
+.pb-peek i {
+  width: 8px;
+  height: 3px;
+  border-radius: 2px;
+  background: var(--text-3);
+  opacity: 0.6;
+  transition:
+    width 0.3s cubic-bezier(0.34, 1.4, 0.5, 1),
+    background 0.2s,
+    opacity 0.2s;
+}
+
+.pb-peek i.on {
+  width: 16px;
+  background: var(--accent);
+  opacity: 1;
+}
+
+.pagebar.open .pb-peek {
+  opacity: 0;
+  transform: translate(-50%, 6px);
+  transition:
+    opacity 0.1s,
+    transform 0.16s;
+}
+
+.pb-tabs {
+  position: absolute;
+  left: 50%;
+  top: 8px;
+  display: flex;
+  gap: 2px;
+  width: max-content;
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+
+.pagebar.open .pb-tabs {
+  pointer-events: auto;
+}
+
+/* the highlight behind the active tab slides between them */
+.pb-ind {
+  position: absolute;
+  left: 0;
+  top: 0;
+  height: 36px;
+  border-radius: 10px;
+  background: var(--active);
+  opacity: 0;
+  transition:
+    transform 0.34s cubic-bezier(0.34, 1.3, 0.5, 1),
+    width 0.34s cubic-bezier(0.34, 1.3, 0.5, 1),
+    opacity 0.15s;
+}
+
+.pagebar.open .pb-ind {
+  opacity: 1;
+  transition:
+    transform 0.34s cubic-bezier(0.34, 1.3, 0.5, 1),
+    width 0.34s cubic-bezier(0.34, 1.3, 0.5, 1),
+    opacity 0.2s 0.12s;
+}
+
 .page-tab {
   position: relative;
   display: flex;
   align-items: center;
   gap: 7px;
-  height: 34px;
+  height: 36px;
   padding: 0 16px;
   border-radius: 10px;
   color: var(--text-3);
   font-size: 13px;
+  white-space: nowrap;
+  opacity: 0;
+  transform: translateY(12px) scale(0.92);
+  transition:
+    opacity 0.1s,
+    transform 0.16s,
+    color 0.15s;
+}
+
+.pagebar.open .page-tab {
+  opacity: 1;
+  transform: none;
+  transition:
+    opacity 0.22s calc(0.07s + var(--i) * 0.04s),
+    transform 0.4s calc(0.05s + var(--i) * 0.04s)
+      cubic-bezier(0.34, 1.5, 0.5, 1),
+    color 0.15s;
 }
 
 .page-tab:hover {
   color: var(--text);
-  background: var(--hover);
 }
 
 .page-tab.active {
   color: var(--text);
-  background: var(--active);
 }
 
-.page-tab.active::after {
-  content: "";
-  position: absolute;
-  left: 16px;
-  right: 16px;
-  bottom: -5px;
-  height: 2px;
-  border-radius: 1px;
-  background: var(--accent);
+.page-tab .icon {
+  transition: transform 0.3s cubic-bezier(0.34, 1.6, 0.5, 1);
 }
 
+.page-tab:active .icon {
+  transform: scale(0.86);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pb-shape,
+  .pagebar.open .pb-shape,
+  .page-tab,
+  .pagebar.open .page-tab,
+  .pb-ind,
+  .pagebar.open .pb-ind {
+    transition-duration: 0.01s;
+    transition-delay: 0s;
+  }
+}
 /* the timeline has a toolbar per page */
 body:not([data-page="captions"]) .cap-toolbar,
 body[data-page="captions"] .edit-toolbar {
@@ -4454,7 +4600,8 @@ body[data-page="review"]:not([data-mode="image"]) .app {
 
 body[data-page="review"] .editor {
   padding-left: 16px;
-  padding-bottom: 4px;
+  /* room for the page notch under the scrub bar */
+  padding-bottom: 16px;
 }
 
 body[data-page="review"] .props,
@@ -4593,4 +4740,375 @@ body[data-page="review"] .review-bar {
 .media-scroll > .media-note,
 .media-scroll > .media-items > .media-note {
   padding: 4px 8px 10px;
+}
+
+/* ---------- sidebar: open + library up top, templates on a shelf at the bottom ---------- */
+
+.nav-row {
+  flex-direction: row;
+  gap: 6px;
+}
+
+.nav-row .nav-item.primary {
+  flex: 1;
+  min-width: 0;
+}
+
+.nav-item.lib-open {
+  flex-shrink: 0;
+  justify-content: center;
+  width: 38px;
+  padding: 0;
+  background: var(--surface-2);
+}
+
+.media-more {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  height: 30px;
+  padding: 0 8px 0 72px;
+  border-radius: 8px;
+  color: var(--text-3);
+  font-size: 12.5px;
+}
+
+.media-more:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.media-more .icon {
+  transition: transform 0.2s cubic-bezier(0.34, 1.5, 0.5, 1);
+}
+
+.media-more:hover .icon {
+  transform: translateX(3px);
+}
+
+.media-empty.static {
+  cursor: default;
+}
+
+.media-empty.static:hover {
+  background: none;
+}
+
+.media-empty .btn {
+  margin-top: 6px;
+}
+
+.tpl-shelf {
+  flex-shrink: 0;
+  margin: 0 10px 2px;
+  padding-top: 6px;
+  border-top: 1px solid var(--border);
+}
+
+.tpl-shelf-head .media-count {
+  margin-left: auto;
+  padding-right: 4px;
+}
+
+.tpl-shelf.collapsed .chev {
+  transform: rotate(0deg);
+}
+
+/* folds with a grid row so the height animates without measuring */
+.tpl-shelf-body {
+  display: grid;
+  grid-template-rows: 1fr;
+  transition: grid-template-rows 0.28s cubic-bezier(0.2, 0, 0, 1);
+}
+
+.tpl-shelf.collapsed .tpl-shelf-body {
+  grid-template-rows: 0fr;
+}
+
+.tpl-shelf-body > .pool-tpls {
+  min-height: 0;
+  overflow: hidden;
+  padding: 2px 0 6px;
+}
+
+.tpl-shelf .tpl-tile {
+  transition:
+    opacity 0.2s calc(var(--i) * 0.02s),
+    transform 0.3s calc(var(--i) * 0.02s) cubic-bezier(0.34, 1.4, 0.5, 1),
+    background 0.12s,
+    color 0.12s;
+}
+
+.tpl-shelf.collapsed .tpl-tile {
+  opacity: 0;
+  transform: translateY(6px) scale(0.96);
+}
+
+/* ---------- library window ---------- */
+
+.library-modal .lib-nav {
+  width: 264px;
+}
+
+.lib-tab {
+  font-size: 15px;
+  height: 38px;
+}
+
+.lib-tab-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.lib-tab .media-count {
+  font-size: 12px;
+}
+
+.lib-add {
+  color: var(--text-3);
+}
+
+.lib-add .icon {
+  color: var(--text-3);
+}
+
+/* while dragging a clip, the places it can go light up */
+.lib-dragging [data-drop] {
+  box-shadow: inset 0 0 0 1px var(--border-strong);
+}
+
+.lib-dragging [data-drop].drop-over {
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+  box-shadow: inset 0 0 0 1.5px var(--accent);
+  color: var(--text);
+}
+
+.lib-pane {
+  flex: 1;
+  min-width: 0;
+  padding: 22px 32px 40px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+
+.lib-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 36px;
+  margin-bottom: 4px;
+}
+
+.lib-title {
+  font-size: 22px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.lib-head .media-count {
+  font-size: 14px;
+}
+
+.lib-hint {
+  margin-bottom: 14px;
+  color: var(--text-3);
+  font-size: 13px;
+}
+
+.lib-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(208px, 1fr));
+  gap: 16px 14px;
+  margin-top: 14px;
+}
+
+.lib-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 6px;
+  border-radius: 14px;
+  cursor: pointer;
+  outline: none;
+  transition:
+    background 0.15s,
+    transform 0.25s cubic-bezier(0.34, 1.4, 0.5, 1),
+    opacity 0.15s;
+}
+
+.lib-card:hover,
+.lib-card:focus-visible {
+  background: var(--hover);
+}
+
+.lib-card:focus-visible {
+  box-shadow: 0 0 0 2px var(--accent);
+}
+
+.lib-card:active {
+  transform: scale(0.98);
+}
+
+.lib-card.lifted {
+  opacity: 0.4;
+}
+
+.lib-thumb-wrap {
+  position: relative;
+}
+
+.lib-card .media-thumb {
+  width: 100%;
+  height: auto;
+  aspect-ratio: 16 / 9;
+  border-radius: 10px;
+}
+
+.lib-card .media-thumb img {
+  transition: transform 0.35s cubic-bezier(0.2, 0, 0, 1);
+}
+
+.lib-card:hover .media-thumb img {
+  transform: scale(1.04);
+}
+
+.lib-card.picture .media-thumb img {
+  object-fit: contain;
+}
+
+.lib-dur,
+.lib-badge {
+  position: absolute;
+  bottom: 6px;
+  padding: 1px 6px;
+  border-radius: 6px;
+  background: rgba(0, 0, 0, 0.62);
+  color: #fff;
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.lib-dur {
+  right: 6px;
+}
+
+.lib-dur:empty {
+  display: none;
+}
+
+.lib-badge {
+  left: 6px;
+  background: var(--accent);
+  color: var(--on-primary);
+  font-weight: 500;
+}
+
+.lib-card-text {
+  min-width: 0;
+  padding: 0 30px 2px 4px;
+  line-height: 1.35;
+}
+
+.lib-card-name {
+  font-size: 13.5px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.lib-card-meta {
+  color: var(--text-3);
+  font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.lib-card .more {
+  position: absolute;
+  right: 6px;
+  bottom: 8px;
+  opacity: 0;
+}
+
+.lib-card:hover .more,
+.lib-card .more.open {
+  opacity: 1;
+}
+
+.lib-empty {
+  padding: 60px 20px;
+  color: var(--text-3);
+  text-align: center;
+}
+
+.lib-tpls {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 10px;
+  margin-top: 8px;
+}
+
+.lib-tpls .tpl-tile {
+  gap: 6px;
+  padding: 6px;
+  border-radius: 12px;
+  font-size: 13px;
+}
+
+.lib-tpls .tpl-prev {
+  border-radius: 9px;
+}
+
+.lib-ghost {
+  position: fixed;
+  left: 0;
+  top: 0;
+  z-index: 60;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 260px;
+  padding: 6px 12px 6px 6px;
+  border-radius: 12px;
+  background: var(--surface-2);
+  border: 1px solid var(--border-strong);
+  box-shadow: var(--shadow);
+  font-size: 13px;
+  white-space: nowrap;
+  pointer-events: none;
+  animation: pop 0.16s ease-out;
+}
+
+.lib-ghost span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.lib-ghost-thumb {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 25px;
+  flex-shrink: 0;
+  border-radius: 6px;
+  overflow: hidden;
+  background: var(--stage);
+}
+
+.lib-ghost-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.cat-pick {
+  gap: 6px;
 }

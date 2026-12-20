@@ -110,6 +110,15 @@ export type MediaFile = {
   modified: number;
 };
 
+/** A clip in Shears' own library folder. `category` is its subfolder, "" for none. */
+export type LibraryClip = MediaFile & { category: string };
+
+export type ClipLibrary = {
+  dir: string;
+  categories: string[];
+  clips: LibraryClip[];
+};
+
 export type AppInfo = {
   name: string;
   version: string;
@@ -122,6 +131,8 @@ export type Paths = {
   data: string;
   cache: string;
   defaultCache: string;
+  /** where exports land by default, one subfolder per category */
+  clips: string;
 };
 
 export const api = {
@@ -196,6 +207,18 @@ export const api = {
     invoke<void>("image_tags_write", { path, edit }),
   copyFile: (from: string, to: string) =>
     invoke<void>("copy_file", { from, to }),
+  libraryList: () => invoke<ClipLibrary>("library_list"),
+  libraryAddCategory: (name: string) =>
+    invoke<string>("library_add_category", { name }),
+  libraryRenameCategory: (from: string, to: string) =>
+    invoke<string>("library_rename_category", { from, to }),
+  libraryRemoveCategory: (name: string) =>
+    invoke<void>("library_remove_category", { name }),
+  libraryMove: (path: string, category: string) =>
+    invoke<string>("library_move", { path, category }),
+  libraryRename: (path: string, name: string) =>
+    invoke<string>("library_rename", { path, name }),
+  libraryTrash: (path: string) => invoke<void>("library_trash", { path }),
   captionStatus: () => invoke<CaptionStatus>("captions_status"),
   captionDownload: (kind: "engine" | "model", id: string) =>
     invoke<void>("captions_download", { kind, id }),

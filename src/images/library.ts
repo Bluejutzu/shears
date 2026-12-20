@@ -22,6 +22,7 @@ let loaded: Promise<void> | null = null;
 const listeners = new Set<() => void>();
 
 export const onLibrary = (fn: () => void) => listeners.add(fn);
+export const offLibrary = (fn: () => void) => listeners.delete(fn);
 const notify = () => listeners.forEach(fn => fn());
 
 export function loadLibrary() {

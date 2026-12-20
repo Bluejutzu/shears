@@ -34,6 +34,7 @@ import {
 import { openSettingsAt, showSettings } from "./chrome";
 import { addAudioTrack, addImage, setCropping, toggleCrop } from "./editor";
 import { closeSession, openDialog } from "./home";
+import { openLibrary } from "./library";
 import { setPage } from "./pages";
 import {
   showInfo,
@@ -303,6 +304,12 @@ export const actions: Action[] = [
     editor: true,
   },
   { group: "General", label: "Open video", keys: ["ctrl+o"], run: openDialog },
+  {
+    group: "General",
+    label: "Library",
+    keys: ["ctrl+l"],
+    run: () => openLibrary(),
+  },
   {
     group: "General",
     label: "Export",

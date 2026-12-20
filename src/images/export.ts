@@ -221,7 +221,10 @@ export function exportDialog(editor: ImageEditor, name: string) {
             disabled: busy,
             onclick: async () => {
               const f = fmtOf(format);
-              const dir = store.settings.exportDir;
+              const dir =
+                store.settings.exportTo === "folder"
+                  ? store.settings.exportDir
+                  : null;
               const target = await save({
                 defaultPath: dir
                   ? join(dir, `${name}.${f.ext}`)

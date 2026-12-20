@@ -1,6 +1,6 @@
 import { listen } from "@tauri-apps/api/event";
 import { save } from "@tauri-apps/plugin-dialog";
-import { FolderOpen, TriangleAlert } from "lucide";
+import { FolderOpen, FolderPlus, LibraryBig, TriangleAlert } from "lucide";
 
 import {
   api,
@@ -29,10 +29,12 @@ import {
   progressBar,
   row,
   segmented,
+  select,
   toast,
 } from "../shared/ui";
 import { captionFrames, cuesOf } from "./captions";
 import { frameLayout, reframed, type Edit, type Look } from "./edit";
+import { clipLibrary, newCategory, refreshMedia } from "./media";
 import { kindOf, rasterize } from "./overlays";
 
 const COPY_UNFRIENDLY = ["mkv", "flv", "ts", "avi", "wmv"];
@@ -176,6 +178,8 @@ export async function openExport(opts: {
   edit: Edit;
   tools: Tools | null;
   thumbAt: (t: number) => Thumb;
+  /** opens the library window at a section */
+  browse: (section: string) => void;
 }) {
   const { path, probe, edit, tools } = opts;
   if (!tools?.ffmpeg) {
@@ -283,9 +287,51 @@ export async function openExport(opts: {
     const e = ext(path);
     return s.copy && e && !COPY_UNFRIENDLY.includes(e) ? e : "mp4";
   };
-  const defaultOutput = () => api.uniquePath(exportPath(path, pickExt()));
+  // exports go into the library, in the category picked here (remembered for next time)
+  const toLibrary =
+    store.settings.exportTo === "library" && !!store.paths.clips;
+  let category = store.settings.exportCategory;
+  if (toLibrary && category && !clipLibrary()?.categories.includes(category))
+    category = "";
+  const defaultOutput = () =>
+    api.uniquePath(exportPath(path, pickExt(), category));
   let output = await defaultOutput();
   let customOutput = false;
+
+  const categoryPick = () => {
+    const cats = clipLibrary()?.categories ?? [];
+    return h(
+      "div",
+      { class: "inline cat-pick" },
+      select(
+        [
+          { label: "No category", value: "" },
+          ...cats.map(c => ({ label: c, value: c })),
+        ],
+        category,
+        async c => {
+          category = c;
+          output = await defaultOutput();
+          render();
+        }
+      ),
+      h(
+        "button",
+        {
+          class: "btn btn-ghost btn-sm",
+          onclick: async () => {
+            const made = await newCategory();
+            if (!made) return;
+            category = made;
+            output = await defaultOutput();
+            render();
+          },
+        },
+        icon(FolderPlus, 14),
+        "New"
+      )
+    );
+  };
 
   const body = h("div", { class: "export-body" });
   let running = false;
@@ -415,6 +461,13 @@ export async function openExport(opts: {
             )
           )
         ),
+        toLibrary &&
+          !customOutput &&
+          row(
+            "Category",
+            categoryPick(),
+            "Saved in Shears' library. Find it under Edits in the sidebar."
+          ),
         row(
           "Mode",
           segmented(
@@ -586,6 +639,7 @@ export async function openExport(opts: {
       copy: mustEncode() ? store.settings.export.copy : s.copy,
       captions: hasCaps ? s.captions : store.settings.export.captions,
     };
+    if (toLibrary && !customOutput) store.settings.exportCategory = category;
     saveSettings();
     const started = performance.now();
     const fps = probe.fps > 0 ? probe.fps : 30;
@@ -757,6 +811,8 @@ export async function openExport(opts: {
       });
       const secs = (performance.now() - started) / 1000;
       phase = "done";
+      const inLibrary = toLibrary && !customOutput;
+      if (inLibrary) refreshMedia();
       const hero = h("canvas", {
         class: "done-thumb",
         width: "480",
@@ -790,10 +846,23 @@ export async function openExport(opts: {
           { class: "modal-foot" },
           h(
             "button",
-            { class: "btn btn-secondary", onclick: () => api.reveal(output) },
+            { class: "btn btn-ghost", onclick: () => api.reveal(output) },
             icon(FolderOpen, 15),
             "Show in folder"
           ),
+          inLibrary &&
+            h(
+              "button",
+              {
+                class: "btn btn-secondary",
+                onclick: () => {
+                  close();
+                  opts.browse(`edits:${category}`);
+                },
+              },
+              icon(LibraryBig, 15),
+              "Show in library"
+            ),
           h(
             "button",
             { class: "btn btn-primary", onclick: () => close() },

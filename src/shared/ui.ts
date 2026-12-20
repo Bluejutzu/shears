@@ -742,3 +742,13 @@ export function modal(
   modalCount++;
   return { close, card };
 }
+
+/** A short slide-up fade, for a pane whose contents were just swapped. */
+export const swapIn = (el: HTMLElement) =>
+  el.animate(
+    [
+      { opacity: 0, transform: "translateY(8px)" },
+      { opacity: 1, transform: "none" },
+    ],
+    { duration: 260, easing: "cubic-bezier(0.2, 0, 0, 1)" }
+  );

@@ -82,6 +82,7 @@ pub struct Paths {
     data: String,
     cache: String,
     default_cache: String,
+    clips: String,
 }
 
 /// Reads a saved file. One that exists but can't be read is moved aside (name.broken.json)
@@ -111,6 +112,7 @@ pub fn load_state(app: AppHandle) -> Result<Value, String> {
         data: data_dir(&app)?.to_string_lossy().into(),
         cache: cache_dir(&app)?.to_string_lossy().into(),
         default_cache: app.path().app_cache_dir().map_err(err)?.to_string_lossy().into(),
+        clips: clips_dir(&app)?.to_string_lossy().into(),
     };
     Ok(json!({ "settings": settings, "recents": recents, "paths": paths, "broken": broken }))
 }
@@ -210,6 +212,165 @@ pub fn image_delete(app: AppHandle, id: String) -> Result<(), String> {
     let _ = std::fs::remove_file(dir.join(format!("{id}.png")));
     let _ = std::fs::remove_file(dir.join(format!("{id}.json")));
     Ok(())
+}
+
+// ---- clip library: finished exports in clips/, each subfolder is a category
+
+fn clips_dir<R: Runtime>(app: &AppHandle<R>) -> Result<PathBuf, String> {
+    let dir = data_dir(app)?.join("clips");
+    std::fs::create_dir_all(&dir).map_err(err)?;
+    Ok(dir)
+}
+
+/// Category names become folder names, so drop what Windows won't take in one.
+fn clean_category(name: &str) -> Result<String, String> {
+    let n: String = name.chars().filter(|c| !r#"<>:"/\|?*"#.contains(*c) && !c.is_control()).collect();
+    let n = n.trim().trim_end_matches('.').trim();
+    if n.is_empty() || n == ".." {
+        return Err("That name won't work as a file name".into());
+    }
+    Ok(n.chars().take(80).collect())
+}
+
+/// Only paths inside the library, so moving or deleting can never touch anything else.
+fn in_library(root: &Path, path: &str) -> Result<PathBuf, String> {
+    let p = std::fs::canonicalize(path).map_err(err)?;
+    let r = std::fs::canonicalize(root).map_err(err)?;
+    if p.starts_with(&r) && p != r {
+        Ok(p)
+    } else {
+        Err("That file isn't in the library".into())
+    }
+}
+
+fn unique(p: PathBuf) -> PathBuf {
+    if !p.exists() {
+        return p;
+    }
+    let dir = p.parent().map(Path::to_path_buf).unwrap_or_default();
+    let stem = p.file_stem().unwrap_or_default().to_string_lossy().into_owned();
+    let ext = p.extension().map(|e| format!(".{}", e.to_string_lossy())).unwrap_or_default();
+    (2..).map(|n| dir.join(format!("{stem} ({n}){ext}"))).find(|c| !c.exists()).unwrap_or(p)
+}
+
+#[derive(Serialize)]
+pub struct LibraryClip {
+    path: String,
+    name: String,
+    size: u64,
+    modified: u64,
+    category: String,
+}
+
+fn scan_clips(dir: &Path, category: &str, out: &mut Vec<LibraryClip>) {
+    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    for e in entries.flatten() {
+        let p = e.path();
+        let Ok(meta) = e.metadata() else { continue };
+        let ext = p.extension().map(|x| x.to_string_lossy().to_lowercase()).unwrap_or_default();
+        if !meta.is_file() || !crate::ffmpeg::VIDEO_EXTS.contains(&ext.as_str()) {
+            continue;
+        }
+        let modified =
+            meta.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_millis() as u64).unwrap_or(0);
+        out.push(LibraryClip {
+            path: p.to_string_lossy().into(),
+            name: e.file_name().to_string_lossy().into(),
+            size: meta.len(),
+            modified,
+            category: category.into(),
+        });
+    }
+}
+
+/// Every clip in the library, newest first, and the category folders (empty ones too).
+#[tauri::command]
+pub fn library_list(app: AppHandle) -> Result<Value, String> {
+    let root = clips_dir(&app)?;
+    let mut clips = Vec::new();
+    let mut categories = Vec::new();
+    scan_clips(&root, "", &mut clips);
+    for e in std::fs::read_dir(&root).map_err(err)?.flatten() {
+        if e.file_type().map(|t| t.is_dir()).unwrap_or(false) {
+            let name = e.file_name().to_string_lossy().into_owned();
+            scan_clips(&e.path(), &name, &mut clips);
+            categories.push(name);
+        }
+    }
+    categories.sort_by_key(|c| c.to_lowercase());
+    clips.sort_by_key(|c| std::cmp::Reverse(c.modified));
+    Ok(json!({ "dir": root.to_string_lossy(), "categories": categories, "clips": clips }))
+}
+
+#[tauri::command]
+pub fn library_add_category(app: AppHandle, name: String) -> Result<String, String> {
+    let name = clean_category(&name)?;
+    std::fs::create_dir_all(clips_dir(&app)?.join(&name)).map_err(err)?;
+    Ok(name)
+}
+
+#[tauri::command]
+pub fn library_rename_category(app: AppHandle, from: String, to: String) -> Result<String, String> {
+    let root = clips_dir(&app)?;
+    let (from, to) = (clean_category(&from)?, clean_category(&to)?);
+    if from == to {
+        return Ok(to);
+    }
+    // only a change in capitals is fine on Windows, the folder is the same one
+    if root.join(&to).exists() && from.to_lowercase() != to.to_lowercase() {
+        return Err(format!("There's already a category called {to}"));
+    }
+    std::fs::rename(root.join(&from), root.join(&to)).map_err(err)?;
+    Ok(to)
+}
+
+/// Removes the category but keeps its clips: they move up to "no category".
+#[tauri::command]
+pub fn library_remove_category(app: AppHandle, name: String) -> Result<(), String> {
+    let root = clips_dir(&app)?;
+    let dir = root.join(clean_category(&name)?);
+    for e in std::fs::read_dir(&dir).map_err(err)?.flatten() {
+        std::fs::rename(e.path(), unique(root.join(e.file_name()))).map_err(err)?;
+    }
+    std::fs::remove_dir(&dir).map_err(err)
+}
+
+/// Moves a clip into a category ("" for none) and returns where it ended up.
+#[tauri::command]
+pub fn library_move(app: AppHandle, path: String, category: String) -> Result<String, String> {
+    let root = clips_dir(&app)?;
+    let from = in_library(&root, &path)?;
+    let dir = if category.is_empty() { root } else { root.join(clean_category(&category)?) };
+    std::fs::create_dir_all(&dir).map_err(err)?;
+    if from.parent() == std::fs::canonicalize(&dir).ok().as_deref() {
+        return Ok(path);
+    }
+    let to = unique(dir.join(from.file_name().ok_or("bad path")?));
+    std::fs::rename(&from, &to).map_err(err)?;
+    Ok(to.to_string_lossy().into())
+}
+
+/// Renames a clip, keeping its extension, and returns the new path.
+#[tauri::command]
+pub fn library_rename(app: AppHandle, path: String, name: String) -> Result<String, String> {
+    let from = in_library(&clips_dir(&app)?, &path)?;
+    let name = clean_category(&name)?;
+    let ext = from.extension().map(|e| format!(".{}", e.to_string_lossy())).unwrap_or_default();
+    let dir = Path::new(&path).parent().ok_or("bad path")?.to_path_buf();
+    let target = dir.join(format!("{name}{ext}"));
+    if target.file_name() == Path::new(&path).file_name() {
+        return Ok(path);
+    }
+    let to = unique(target);
+    std::fs::rename(&from, &to).map_err(err)?;
+    Ok(to.to_string_lossy().into())
+}
+
+/// Sends a library clip to the recycle bin, so it can still be brought back.
+#[tauri::command]
+pub fn library_trash(app: AppHandle, path: String) -> Result<(), String> {
+    in_library(&clips_dir(&app)?, &path)?;
+    trash::delete(&path).map_err(err)
 }
 
 /// Writes the raw request body to the path in the x-path header (percent-encoded).

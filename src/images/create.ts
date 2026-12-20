@@ -26,7 +26,7 @@ import {
 } from "./doc";
 import { ImageEditor } from "./editor";
 import { IMAGE_FILTER } from "./export";
-import { itemById, newItemId, pathOf, saveItem } from "./library";
+import { itemById, loadLibrary, newItemId, pathOf, saveItem } from "./library";
 import { redraw, st } from "./state";
 import { BACKGROUNDS, blankDoc, TEMPLATES } from "./templates";
 
@@ -189,27 +189,26 @@ async function clipboardBlob() {
   return null;
 }
 
+/** Copy one picture file into the library (as PNG, tags kept). */
+export async function importFile(path: string, name: string, category: string) {
+  await loadLibrary();
+  const doc = await docFromSrc(await fileToDataUrl(path), name, path);
+  const png = new Uint8Array(
+    await (await toPng(await renderDoc(doc))).arrayBuffer()
+  );
+  return saveItem(
+    { id: newItemId(), name, category, tags: [], w: doc.w, h: doc.h },
+    png,
+    doc
+  );
+}
+
 /** Copy picture files into the library (as PNG, tags kept) without opening the editor. */
 export async function importFiles(paths: string[]) {
   let n = 0;
   for (const path of paths) {
     try {
-      const doc = await docFromSrc(await fileToDataUrl(path), stem(path), path);
-      const png = new Uint8Array(
-        await (await toPng(await renderDoc(doc))).arrayBuffer()
-      );
-      await saveItem(
-        {
-          id: newItemId(),
-          name: stem(path),
-          category: st.filter.category ?? "",
-          tags: [],
-          w: doc.w,
-          h: doc.h,
-        },
-        png,
-        doc
-      );
+      await importFile(path, stem(path), st.filter.category ?? "");
       n++;
     } catch {}
   }

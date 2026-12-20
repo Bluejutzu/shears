@@ -78,11 +78,19 @@ export type ImagePrefs = {
 /** Dev builds only: draw the invisible parts of the UI. */
 export type DebugPrefs = { menuTriangle: boolean };
 
+/** Shears' own library, next to the original file, or a folder the user picked */
+export type SaveTo = "library" | "beside" | "folder";
+
 export type Settings = {
-  /** null = next to the original file */
+  exportTo: SaveTo;
+  /** the picked folder, when exportTo is "folder" */
   exportDir: string | null;
+  /** the library category exports went into last, "" for none */
+  exportCategory: string;
   /** {name} is the original file name */
   exportName: string;
+  /** frames go into the image library by default */
+  frameTo: SaveTo;
   frameDir: string | null;
   /** null = the app's own cache folder */
   cacheDir: string | null;
@@ -100,7 +108,9 @@ export type Settings = {
     /** media pool groups the user folded up */
     collapsed: string[];
     /** which tab of the media pool is showing */
-    poolTab: "clips" | "templates" | "images";
+    poolTab: "clips" | "edits" | "images";
+    /** the library window's last open section */
+    librarySection: string;
     /** squeeze removed parts of the timeline down to thin markers */
     collapseRemoved: boolean;
   };
@@ -131,8 +141,11 @@ export type Recent = {
 };
 
 const DEFAULTS: Settings = {
+  exportTo: "library",
   exportDir: null,
+  exportCategory: "",
   exportName: "{name}_cut",
+  frameTo: "library",
   frameDir: null,
   cacheDir: null,
   maxRecents: 15,
@@ -155,6 +168,7 @@ const DEFAULTS: Settings = {
     linkedSelection: true,
     collapsed: [],
     poolTab: "clips",
+    librarySection: "edits",
     collapseRemoved: true,
   },
   images: {
@@ -193,6 +207,9 @@ export async function loadState() {
     store.settings = {
       ...DEFAULTS,
       ...saved,
+      // older versions saved next to the original unless a folder was picked
+      exportTo: saved.exportTo ?? (saved.exportDir ? "folder" : "library"),
+      frameTo: saved.frameTo ?? (saved.frameDir ? "folder" : "library"),
       export: { ...DEFAULTS.export, ...saved.export },
       ui: { ...DEFAULTS.ui, ...saved.ui },
       m3: { ...DEFAULTS.m3, ...saved.m3 },
@@ -201,6 +218,9 @@ export async function loadState() {
       debug: { ...DEFAULTS.debug, ...saved.debug },
       updates: { ...DEFAULTS.updates, ...saved.updates },
     };
+    const ui = store.settings.ui;
+    if (!["clips", "edits", "images"].includes(ui.poolTab))
+      ui.poolTab = "clips";
     store.recents = Array.isArray(s.recents) ? (s.recents as Recent[]) : [];
     store.paths = s.paths;
     for (const file of s.broken ?? [])
@@ -236,20 +256,34 @@ export function setRecents(list: Recent[]) {
   api.saveRecents(store.recents).catch(() => {});
 }
 
+/** The folder exports go to: the library (in a category), next to the source, or a picked folder. */
+export function exportDirFor(
+  source: string,
+  category = store.settings.exportCategory
+) {
+  const s = store.settings;
+  if (s.exportTo === "folder" && s.exportDir) return s.exportDir;
+  if (s.exportTo === "beside" || !store.paths.clips) return dirname(source);
+  return category ? join(store.paths.clips, category) : store.paths.clips;
+}
+
 /** Default export path for a source file, following the configured folder and name pattern. */
-export function exportPath(source: string, extension: string) {
+export function exportPath(
+  source: string,
+  extension: string,
+  category?: string
+) {
   const name = (store.settings.exportName.trim() || "{name}_cut")
     .split("{name}")
     .join(stem(source));
-  return join(
-    store.settings.exportDir ?? dirname(source),
-    `${name}.${extension}`
-  );
+  return join(exportDirFor(source, category), `${name}.${extension}`);
 }
 
+/** Where a saved frame goes, unless it goes into the image library. */
 export function framePath(source: string, label: string) {
+  const s = store.settings;
   return join(
-    store.settings.frameDir ?? dirname(source),
+    s.frameTo === "folder" && s.frameDir ? s.frameDir : dirname(source),
     `${stem(source)}_${label}.png`
   );
 }
@@ -722,6 +756,37 @@ export function openSettings(hooks: SettingsHooks) {
       hint
     );
 
+  /** Library, next to the original, or a folder (asked for right away). */
+  const saveToRow = (
+    label: string,
+    libraryLabel: string,
+    to: SaveTo,
+    dir: string | null,
+    set: (to: SaveTo, dir: string | null) => void,
+    hint?: string
+  ) =>
+    row(
+      label,
+      segmented<SaveTo>(
+        [
+          { label: libraryLabel, value: "library" },
+          { label: "Next to the original", value: "beside" },
+          { label: "A folder", value: "folder" },
+        ],
+        to,
+        async next => {
+          if (next === "folder" && !dir) {
+            const picked = await pickFolder(null);
+            if (!picked) return;
+            dir = picked;
+          }
+          set(next, dir);
+          changed();
+        }
+      ),
+      hint
+    );
+
   const refreshCache = () =>
     api
       .cacheSize()
@@ -740,12 +805,21 @@ export function openSettings(hooks: SettingsHooks) {
         h(
           "div",
           { class: "form" },
-          folderRow(
+          saveToRow(
             "Exports",
+            "Shears library",
+            s.exportTo,
             s.exportDir,
-            "Next to the original video",
-            v => (s.exportDir = v)
+            (to, dir) => ((s.exportTo = to), (s.exportDir = dir)),
+            s.exportTo === "library"
+              ? "Finished clips land in the library, in the category you pick when exporting. Find them under Edits in the sidebar."
+              : undefined
           ),
+          s.exportTo === "folder" &&
+            folderRow("Export folder", s.exportDir, "Pick a folder", v => {
+              s.exportDir = v;
+              if (!v) s.exportTo = "library";
+            }),
           row(
             "File name",
             h("input", {
@@ -773,12 +847,46 @@ export function openSettings(hooks: SettingsHooks) {
               `clip.mp4 → ${preview}  ·  {name} is the original file name`
             )
           ),
-          folderRow(
+          saveToRow(
             "Frames",
+            "Image library",
+            s.frameTo,
             s.frameDir,
-            "Next to the original video",
-            v => (s.frameDir = v),
-            "Where Save frame (Ctrl Shift S) puts PNGs."
+            (to, dir) => ((s.frameTo = to), (s.frameDir = dir)),
+            s.frameTo === "library"
+              ? "Save frame (Ctrl Shift S) adds the picture to the image library, under Frames, ready to edit or put on a clip."
+              : "Where Save frame (Ctrl Shift S) puts PNGs."
+          ),
+          s.frameTo === "folder" &&
+            folderRow("Frame folder", s.frameDir, "Pick a folder", v => {
+              s.frameDir = v;
+              if (!v) s.frameTo = "library";
+            }),
+          row(
+            "Library folders",
+            h(
+              "div",
+              { class: "inline" },
+              h(
+                "button",
+                {
+                  class: "btn btn-ghost btn-sm",
+                  onclick: () => api.openFolder(store.paths.clips),
+                },
+                icon(FolderOpen, 14),
+                "Clips"
+              ),
+              h(
+                "button",
+                {
+                  class: "btn btn-ghost btn-sm",
+                  onclick: () => api.openFolder(libraryDir()),
+                },
+                icon(FolderOpen, 14),
+                "Images"
+              )
+            ),
+            "Both live in Shears' app data. Each folder inside Clips is a category."
           )
         ),
       ],

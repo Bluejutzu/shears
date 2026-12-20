@@ -58,6 +58,16 @@ import { host, redraw, setHost, st, type ImagesHost, type View } from "./state";
 import "./images.css";
 
 export { pickFromLibrary, type Placement } from "./flow";
+export { importFile, openItem as editImage } from "./create";
+export {
+  allItems as libraryImages,
+  categories as imageCategories,
+  offLibrary,
+  onLibrary,
+  pathOf as imagePath,
+  thumbUrl as imageThumb,
+  type ImageItem,
+} from "./library";
 export type { ImagesHost } from "./state";
 
 const $ = (id: string) => document.getElementById(id)!;

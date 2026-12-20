@@ -1,11 +1,13 @@
 import { open } from "@tauri-apps/plugin-dialog";
 
+import { importFile } from "../images";
 import { api } from "../shared/api";
 import { framePath, saveSettings, store } from "../shared/settings";
-import { basename, fmt, menu, stem, toast } from "../shared/ui";
+import { basename, fmt, join, menu, stem, toast } from "../shared/ui";
 import { deleteCaptionAt } from "./captionsPanel";
 import { type Overlay, type Track } from "./edit";
 import { openExport } from "./exporter";
+import { openLibrary } from "./library";
 import { rememberImages } from "./media";
 import { ms } from "./menus";
 import { IMAGE_EXTS } from "./overlays";
@@ -313,11 +315,23 @@ export async function saveFrame() {
     return;
   }
   const t = s.video.currentTime;
-  const out = await api.uniquePath(
-    framePath(s.path, fmt(t).replace(/[:.]/g, "-"))
-  );
+  const label = fmt(t).replace(/[:.]/g, "-");
+  const look = s.edit.look;
   try {
-    await api.saveFrame(s.path, t, out, s.edit.look.rotate, s.edit.look.flip);
+    if (store.settings.frameTo === "library") {
+      // ffmpeg writes it to the cache first ("export-" files get cleaned up with it)
+      const tmp = join(store.paths.cache, `export-frame-${Date.now()}.png`);
+      await api.saveFrame(s.path, t, tmp, look.rotate, look.flip);
+      const name = `${stem(s.path)} ${fmt(t, false)}`;
+      await importFile(tmp, name, "Frames");
+      toast("Frame saved to the image library", {
+        body: `${name}, under Frames`,
+        action: { label: "Show", run: () => openLibrary("images:Frames") },
+      });
+      return;
+    }
+    const out = await api.uniquePath(framePath(s.path, label));
+    await api.saveFrame(s.path, t, out, look.rotate, look.flip);
     toast("Frame saved", {
       body: basename(out),
       action: { label: "Show in folder", run: () => api.reveal(out) },
@@ -337,6 +351,7 @@ export function doExport() {
     edit: s.edit,
     tools,
     thumbAt: t => s.tl.thumbAt(t),
+    browse: openLibrary,
   });
 }
 
